@@ -78,11 +78,12 @@ class Assets {
 			'submex_admin_script_data',
 			array(
 				'ajaxUrl'       => admin_url( 'admin-ajax.php' ),
-				'installAction' => current_user_can( 'install_plugins' ) ? Integration_Installer::ACTION : '',
+				'installAction' => current_user_can( 'activate_plugins' ) ? Integration_Installer::ACTION : '',
 				'installNonce'  => wp_create_nonce( Integration_Installer::ACTION ),
 				'i18n'          => array(
 					'install'    => __( 'Install', 'submex' ),
 					'installing' => __( 'Installing…', 'submex' ),
+					'activating' => __( 'Activating…', 'submex' ),
 					'done'       => __( 'Done.', 'submex' ),
 					'failed'     => __( 'That did not work.', 'submex' ),
 				),
@@ -154,7 +155,7 @@ class Assets {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only screen routing.
 		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '';
 
-		// Our own tab of the WooCommerce settings screen, and nobody else's.
-		return 'woocommerce_page_wc-settings' === $hook && 'submex' === $tab;
+		// Our own tab of the WooCommerce settings screen, and a gateway page showing Submex's panel.
+		return 'woocommerce_page_wc-settings' === $hook && ( 'submex' === $tab || '' !== Gateway_Panel::current() );
 	}
 }

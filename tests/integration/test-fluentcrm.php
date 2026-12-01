@@ -54,7 +54,8 @@ $check( 'not active, with an Install button for its WordPress.org plugin', false
 $check( 'saying it is set per product', str_contains( (string) ( $tile[0]['hint'] ?? '' ), 'per product' ), $tile );
 if ( ! $pro ) {
 	$all = rest_do_request( new WP_REST_Request( 'GET', '/submex/v1/integrations' ) )->get_data()['integrations'] ?? array();
-	$check( 'without Pro it is the only tile: nothing locked or upsold', array( 'FluentCRM' ) === array_column( (array) $all, 'title' ), array_column( (array) $all, 'title' ) );
+	// Stripe and PayPal are the free plugin's own gateways (Admin\Own_Gateways), not upsells.
+	$check( 'without Pro it is the only integration beside the free gateways: nothing locked or upsold', array( 'PayPal', 'Stripe', 'FluentCRM' ) === array_column( (array) $all, 'title' ), array_column( (array) $all, 'title' ) );
 }
 wp_set_current_user( 0 );
 $check( 'someone who cannot manage subscriptions does not get the list', in_array( rest_do_request( new WP_REST_Request( 'GET', '/submex/v1/integrations' ) )->get_status(), array( 401, 403 ), true ) );
