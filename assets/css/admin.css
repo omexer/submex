@@ -1452,6 +1452,9 @@ body.submex-admin #wpbody-content > .notice + .notice {
 	max-width: 960px;
 	margin: 32px 0 0;
 	padding-top: 24px;
+	/* WooCommerce's payment pages drop wp-admin's 65px clearance under #wpbody-content, so the
+	   absolutely placed #wpfooter would sit over (and take the clicks of) the Save button. */
+	padding-bottom: 65px;
 	border-top: 1px solid #dcdcde;
 }
 

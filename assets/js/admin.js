@@ -241,3 +241,40 @@ document.addEventListener( 'click', function ( event ) {
 
 	sync();
 }() );
+
+// A gateway's Submex panel is a form of its own below WooCommerce's settings form. WooCommerce's
+// settings.js arms "changes may not be saved" on any input anywhere on the page and clears it only
+// for its own .submit buttons, so saving the panel would be stopped by the prompt (and silently
+// dropped where a browser suppresses it). Clear it when the panel is submitted - unless a field of
+// WooCommerce's own form was changed: those changes would be lost, so the warning is right then.
+( function () {
+	var wooChanged = false;
+
+	function track( event ) {
+		var target = event.target;
+
+		if ( ! target || ! target.closest || target.closest( '.submex-gateway-panel__form' ) ) {
+			return;
+		}
+
+		// The same elements WooCommerce ignores: they do not change any setting.
+		if ( target.closest( '.wc-settings-prevent-change-event, .wp-list-table .check-column' ) ) {
+			return;
+		}
+
+		if ( target.matches( 'input, textarea, select' ) ) {
+			wooChanged = true;
+		}
+	}
+
+	document.addEventListener( 'input', track, true );
+	document.addEventListener( 'change', track, true );
+
+	document.addEventListener( 'submit', function ( event ) {
+		if ( event.defaultPrevented || wooChanged || ! event.target.closest( '.submex-gateway-panel__form' ) ) {
+			return;
+		}
+
+		window.onbeforeunload = null;
+	} );
+}() );
