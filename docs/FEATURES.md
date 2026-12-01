@@ -94,8 +94,9 @@ Verification key:
 | MRR and live count on Overview | Run | Yearly, weekly, every-2-months all normalise correctly. Net of tax since 0.19.4 |
 | Daily MRR snapshot, capped at 400 days | Run | History cannot be recomputed, so it is recorded |
 | Setup checklist | Run | |
-| One top-level Submex menu | Run | Overview, All subscriptions, Retention Flow, Integrations, Help, Settings, and Upgrade to Pro without Pro |
+| One top-level Submex menu | Run | Overview, All subscriptions, Retention Flow, Integrations, Add-ons, Help, Settings, and Upgrade to Pro without Pro |
 | Integrations screen | Run | Lists all thirteen Pro integrations and whether each host plugin is active |
+| Add-ons screen | Run (suite) | `tests/integration/test-addons.php` (without Pro: locked card, enabling refused), Pro's PHPUnit `Addon_Test` / `Addon_Off_Test` (with Pro), Jest `src/addons`; not yet clicked through on a real site |
 | Help screen with a system report | Run | Proven to exclude Stripe, PayPal and licence credentials |
 | Self-test renewal (creates, renews, deletes) | Run | |
 | Health panel: queue, unresolved charges, payments awaiting confirmation, ledger index, renewal tax | Run | Unresolved flips on after an hour; "Payments awaiting confirmation" after 10 days pending; "Renewal tax" lists affected subscriptions with a Repair action (Settings → General → Health) |

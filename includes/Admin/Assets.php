@@ -121,7 +121,7 @@ class Assets {
 	 * Every free route on every app page, so moving between them needs no page load.
 	 */
 	public function enqueue_routes(): void {
-		foreach ( array( 'dashboard', 'subscriptions', 'integrations', 'help' ) as $bundle ) {
+		foreach ( array( 'dashboard', 'subscriptions', 'integrations', 'addons', 'help' ) as $bundle ) {
 			$this->enqueue_bundle( $bundle );
 		}
 	}

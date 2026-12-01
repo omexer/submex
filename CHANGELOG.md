@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **Add-ons screen.** Submex → Add-ons lists optional features as cards (icon, name, description, status, on/off switch) in a 3/2/1-column grid. Add-ons register on the `submex_addons` filter (`Addons\Registry`); the on/off state is one option, `submex_enabled_addons`, off by default (`Addons\Addons::is_enabled()`, `set_enabled()`, actions `submex_addon_enabled` / `submex_addon_disabled` after the save). REST: `GET /submex/v1/addons`, `POST /submex/v1/addons/{id}`, `POST /submex/v1/addons/{id}/actions/{action}` (typed confirmation), all `manage_woocommerce`. Add-ons that need Pro show "Requires Submex Pro" with the switch disabled while Pro is not active. Switching off asks first when the add-on gives a warning. New shared `Dialog` in `window.submex.ui`.
+
 ## 1.4.0
 
 * **Gateway settings on the gateway's WooCommerce page.** `Admin\Gateway_Panel` draws a Submex settings section on a WooCommerce payment gateway page, after WooCommerce's own form, as a form of its own posting to Submex → Settings (`Settings_Page::render_panel_form()`, saved by `maybe_save()` as before and redirected back with `submex_saved`). Outside WooCommerce's form because some providers (Square, WooPayments) draw their settings in their own app, hide what follows it inside the form and do not use WooCommerce's Save changes. Extensions register panels on the `submex_gateway_settings_panels` filter, keyed by section: `gateways` (WooCommerce gateway ids), or `tab` (a settings tab of its own, drawn on its first page), and an optional `url`; a panel with only a `url` has no page yet and only redirects. Stripe and PayPal register theirs.

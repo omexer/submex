@@ -19,6 +19,7 @@ use Submex\Data\Order_Type;
 use Submex\Data\Retention_Event_Repository;
 use Submex\Data\Stats;
 use Submex\Rest\Dashboard_Controller;
+use Submex\Rest\Addons_Controller;
 use Submex\Rest\Help_Controller;
 use Submex\Rest\Integrations_Controller;
 use Submex\Rest\Overview_Controller;
@@ -53,6 +54,7 @@ use Submex\Admin\App_Host;
 use Submex\Admin\Assets as Admin_Assets;
 use Submex\Admin\Help_Page;
 use Submex\Admin\Integration_Installer;
+use Submex\Admin\Addons_Page;
 use Submex\Admin\Integrations_Page;
 use Submex\Admin\Gateway_Notice;
 use Submex\Blocks\Gateway_Support;
@@ -330,6 +332,9 @@ final class Plugin {
 		$this->services['integrations_page'] = new Integrations_Page();
 		$this->services['integrations_page']->register();
 
+		$this->services['addons_page'] = new Addons_Page();
+		$this->services['addons_page']->register();
+
 		$this->services['help_page'] = new Help_Page();
 		$this->services['help_page']->register();
 
@@ -359,6 +364,9 @@ final class Plugin {
 
 		$this->services['integrations_api'] = new Integrations_Controller( $this->services['integrations_page'] );
 		$this->services['integrations_api']->register();
+
+		$this->services['addons_api'] = new Addons_Controller();
+		$this->services['addons_api']->register();
 
 		$this->services['help_api'] = new Help_Controller( $this->services['help_page'] );
 		$this->services['help_api']->register();
