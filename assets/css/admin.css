@@ -1449,22 +1449,30 @@ body.submex-admin #wpbody-content > .notice + .notice {
 
 /* A gateway's Submex settings on its WooCommerce payment page (Gateway_Panel). */
 .submex-gateway-panel {
-	max-width: 960px;
+	box-sizing: border-box;
+	/* 960px of content, inside the same 30px side gutters WooCommerce gives #mainform above it:
+	   the panel is printed after that form, so it gets none of the form's own padding. */
+	max-width: 1020px;
 	margin: 32px 0 0;
-	padding-top: 24px;
+	padding: 0 30px;
 	/* WooCommerce's payment pages drop wp-admin's 65px clearance under #wpbody-content, so the
 	   absolutely placed #wpfooter would sit over (and take the clicks of) the Save button. */
 	padding-bottom: 65px;
-	border-top: 1px solid #dcdcde;
 }
 
-.submex-gateway-panel__title {
-	margin: 0 0 4px;
+/* The panel is the page's only form (Settings_In_Panel): WooCommerce's form above it holds just the
+   header and description, its Save button hidden. Its empty submit row and bottom padding would
+   otherwise leave a blank block between that description and the panel. */
+body.woocommerce_page_wc-settings #mainform:has(~ .submex-gateway-panel--only-form) {
+	padding-bottom: 0;
 }
 
-.submex-gateway-panel__lede {
-	margin: 0 0 16px;
-	color: #50575e;
+body.woocommerce_page_wc-settings #mainform:has(~ .submex-gateway-panel--only-form) > p.submit:not(:has(button)) {
+	display: none;
+}
+
+.submex-gateway-panel--only-form {
+	margin-top: 16px;
 }
 
 .submex-gateway-panel__save {

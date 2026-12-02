@@ -59,7 +59,11 @@ final class Own_Gateways {
 		$panels = (array) $panels;
 
 		foreach ( $this->gateways() as $section => $gateway ) {
-			$panels[ $section ] = array( 'gateways' => array( $gateway['gateway'] ) );
+			// Their WooCommerce forms are empty (Settings_In_Panel), so the panel is the page's settings.
+			$panels[ $section ] = array(
+				'gateways'  => array( $gateway['gateway'] ),
+				'only_form' => true,
+			);
 		}
 
 		return $panels;
