@@ -160,7 +160,7 @@ Verification key:
 | **Adyen** | Mocked | Own hosted checkout, card only; Pending/Received renewals pending |
 | **WooPayments renewals** | Mocked | Through WooPayments' own `process_payment_for_order()`; SEPA/ACH processing is pending |
 | **Paddle Billing** | Mocked | Gateway-managed, merchant of record; non-shipping carts only; no cycle cap, so not offered for instalments |
-| **bKash, SSLCommerz** (pay link) | Mocked | No off-session charging; each renewal is on hold until its link is paid; unpaid links are not chased |
+| **SSLCommerz** (pay link) | Mocked | No off-session charging; each renewal is on hold until its link is paid; unpaid links are not chased |
 | **Razorpay renewals** | Mocked | Rebuilt in 0.31.0: Submex's own UPI Autopay checkout registers the mandate (the Razorpay plugin never did, so earlier renewals always declined). Renewals are pending until the debit lands (~36h). Card mandates not built |
 | **Xendit renewals** | Mocked | Refuses to replay past the 24h key window; reconciliation finds the renewal order from its attempt record |
 | **Subscription limits** (one active / one ever / N per customer) | Run | Guests refused, not waved through |

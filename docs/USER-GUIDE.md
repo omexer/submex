@@ -408,7 +408,7 @@ credentials.
 | **Square**, **Braintree**, **Authorize.net**, **Mollie**, **Xendit**, **WooPayments** | Submex charges the payment method that gateway's own WooCommerce plugin saved at checkout | Pro |
 | **Razorpay** (UPI Autopay), **GoCardless** (Direct Debit), **Adyen** | Submex's own checkout sets up the mandate; Submex charges renewals | Pro |
 | **Paddle** | Paddle bills on its own schedule and collects the tax, as merchant of record | Pro |
-| **bKash**, **SSLCommerz** | They cannot charge a customer again, so each renewal is emailed as a payment link | Pro |
+| **SSLCommerz** | It cannot charge a customer again, so each renewal is emailed as a payment link | Pro |
 
 Each Pro gateway — what it rides on, where its settings are, its webhook address, its limits
 and how to check it in the provider's sandbox — is described in Submex Pro's
@@ -423,7 +423,7 @@ and the next one scheduled; if it fails, the normal failed-payment path runs onc
 subscription cancelled at the end of its period waits for a pending renewal before it ends.
 
 **Paying a renewal by link.** A renewal that failed, or is waiting on the customer (a bank
-transfer, a 3-D Secure confirmation, a bKash or SSLCommerz link), can be paid from its payment
+transfer, a 3-D Secure confirmation, an SSLCommerz link), can be paid from its payment
 link. The payment page offers only the subscription's own payment method — never PayPal,
 which would start a second agreement. Paying it restarts the subscription exactly once, keeps
 the card it was paid with for later renewals, and is never charged again. Marking a renewal
@@ -547,7 +547,7 @@ Nine emails in the free plugin, all editable under **WooCommerce → Settings �
 | Subscription ended *(to you)* | A subscription ends |
 
 Pro adds: Payment retry scheduled, Subscription ended after failed payment, Update your payment
-details, Card expiring, Win-back follow-up, Subscription anniversary, the bKash and SSLCommerz
+details, Card expiring, Win-back follow-up, Subscription anniversary, the SSLCommerz
 payment-link and upcoming-renewal emails (which replace the free ones for those
 subscriptions), and the health digest to you.
 
@@ -612,7 +612,7 @@ with the reason. When a customer asks "why was I charged?", the answer is here.
 | **Pending** | Created, not started |
 | **Trialling** | In a free trial, not yet charged |
 | **Active** | Billing normally. A renewal still clearing (pending) leaves it Active |
-| **On hold** | A payment failed, it was paused, or a bKash/SSLCommerz renewal is waiting for its link to be paid. Not billing, and no access. |
+| **On hold** | A payment failed, it was paused, or an SSLCommerz renewal is waiting for its link to be paid. Not billing, and no access. |
 | **Pending cancel** | Cancelled, running out the paid period |
 | **Cancelled** | Ended |
 | **Expired** | Ran its course |

@@ -224,7 +224,7 @@ Daily, weekly, monthly, and yearly. You can also set an expiry or fixed term, or
 
 = Which payment gateways work with Submex? =
 
-Stripe, PayPal, Paddle, Mollie, Razorpay, Xendit, Square, Authorize.Net, Braintree, Adyen, GoCardless, WooPayments, bKash, and SSLCommerz.
+Stripe, PayPal, Paddle, Mollie, Razorpay, Xendit, Square, Authorize.Net, Braintree, Adyen, GoCardless, WooPayments, and SSLCommerz.
 
 = Are renewals charged automatically? =
 
