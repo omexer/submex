@@ -270,6 +270,10 @@ class Integrations {
 	}
 
 	private function apply( Subscription $subscription, bool $grant ): void {
+		if ( \Submex\Plugin::is_quiet() ) {
+			return;
+		}
+
 		foreach ( $this->integrations as $integration ) {
 			try {
 				if ( $grant ) {

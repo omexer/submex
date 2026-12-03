@@ -57,7 +57,7 @@ final class Billing_Hold {
 
 		// Counts left behind by a webhook that raced an earlier release belong to no hold.
 		// Only these keys are dropped from the object: the caller may have meta it has not saved yet.
-		if ( ! self::is_held( $subscription ) ) {
+		if ( '' === ( $subscription->get_id() ? self::stored_reason( $subscription->get_id() ) : '' ) ) {
 			if ( $subscription->get_id() ) {
 				self::delete_rows( $subscription->get_id(), self::META_IGNORED );
 			}

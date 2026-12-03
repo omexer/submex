@@ -124,7 +124,7 @@ class Role_Management {
 
 	private function apply( \WP_User $user, string $role ): void {
 		// A role saved by an older version never went through the dropdown.
-		if ( ! self::is_grantable( $role ) ) {
+		if ( \Submex\Plugin::is_quiet() || ! self::is_grantable( $role ) ) {
 			return;
 		}
 
