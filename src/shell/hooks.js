@@ -9,4 +9,13 @@ export const retentionHooks = Object.freeze( {
 	messageTypes: 'submex.retention.messageTypes',
 } );
 
+/**
+ * `cards`: extra cards at the top of the Overview, e.g. a migration in progress. The filter
+ * gets an array and returns it with `{ key, render, order }` items added; `render( { data } )`
+ * returns the card and `order` (default 10) sorts them.
+ */
+export const dashboardHooks = Object.freeze( {
+	cards: 'submex.dashboard.cards',
+} );
+
 export { addFilter, applyFilters, removeFilter };

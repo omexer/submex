@@ -5,6 +5,7 @@
 import { act } from 'react';
 import { createRoot } from '@wordpress/element';
 import apiFetch from '@wordpress/api-fetch';
+import { addFilter, removeFilter } from '@wordpress/hooks';
 import { Dashboard } from '../index';
 
 jest.mock( '@wordpress/api-fetch' );
@@ -171,5 +172,108 @@ describe( 'the home screen', () => {
 		} );
 
 		expect( onFail ).toHaveBeenCalledTimes( 1 );
+	} );
+} );
+
+describe( 'cards other plugins add', () => {
+	const NS = 'submex-test/cards';
+
+	beforeEach( () => {
+		apiFetch.mockReset();
+		document.body.innerHTML = '';
+	} );
+
+	afterEach( () => {
+		removeFilter( 'submex.dashboard.cards', NS );
+	} );
+
+	it( 'shows them above setup, in order, and hands each the dashboard data', async () => {
+		addFilter( 'submex.dashboard.cards', NS, ( cards ) => [
+			...cards,
+			{
+				key: 'second',
+				order: 20,
+				render: () => <p>Second card</p>,
+			},
+			{
+				key: 'first',
+				order: 5,
+				render: ( { data: d } ) => <p>First card for { d.greeting }</p>,
+			},
+		] );
+
+		await render( data() );
+
+		const text = container.textContent;
+		expect( text ).toContain( 'First card for Good morning, Ada' );
+		expect( text.indexOf( 'First card' ) ).toBeLessThan(
+			text.indexOf( 'Second card' )
+		);
+		expect( text.indexOf( 'Second card' ) ).toBeLessThan(
+			text.indexOf( '1 of 3 done' )
+		);
+	} );
+
+	it( 'skips malformed entries and duplicate keys', async () => {
+		addFilter( 'submex.dashboard.cards', NS, ( cards ) => [
+			...cards,
+			null,
+			{ key: '', render: () => <p>No key</p> },
+			{ key: 'no-render' },
+			{ key: 'dup', render: () => <p>Kept</p> },
+			{ key: 'dup', render: () => <p>Dropped</p> },
+		] );
+
+		await render( data() );
+
+		expect( container.textContent ).toContain( 'Kept' );
+		expect( container.textContent ).not.toContain( 'No key' );
+		expect( container.textContent ).not.toContain( 'Dropped' );
+	} );
+
+	it( 'keeps the rest of the screen when one card throws', async () => {
+		const quiet = jest
+			.spyOn( console, 'error' )
+			.mockImplementation( () => {} );
+		addFilter( 'submex.dashboard.cards', NS, ( cards ) => [
+			...cards,
+			{
+				key: 'broken',
+				render: () => {
+					throw new Error( 'boom' );
+				},
+			},
+			{ key: 'fine', render: () => <p>Still here</p> },
+		] );
+
+		await render( data() );
+
+		expect( container.textContent ).toContain( 'Still here' );
+		expect( container.textContent ).toContain( 'Good morning, Ada' );
+		quiet.mockRestore();
+	} );
+
+	it( 'keeps the screen when a filter callback itself throws', async () => {
+		const quiet = jest
+			.spyOn( console, 'error' )
+			.mockImplementation( () => {} );
+		addFilter( 'submex.dashboard.cards', NS, () => {
+			throw new Error( 'bad filter' );
+		} );
+
+		await render( data() );
+
+		expect( container.textContent ).toContain( 'Good morning, Ada' );
+		expect( container.textContent ).toContain( '1 of 3 done' );
+		quiet.mockRestore();
+	} );
+
+	it( 'shows nothing extra when no plugin adds a card', async () => {
+		await render( data() );
+
+		expect( container.querySelectorAll( '.sb-mb-6 > p' ) ).toHaveLength(
+			0
+		);
+		expect( container.textContent ).toContain( 'Good morning, Ada' );
 	} );
 } );
