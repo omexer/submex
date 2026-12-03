@@ -46,6 +46,11 @@ $slots     = $plugin->get( 'charge_slots' );
 $product   = submex_test_product();
 $made      = array();
 
+// Step 1 expects the default catch-up policy: under "charge every missed period" a late payment
+// rightly leaves the next payment due at once. The store's own choice is put back at the end.
+$policy = get_option( 'submex_catch_up_policy', null );
+update_option( 'submex_catch_up_policy', 'rebase' );
+
 $make = static function ( string $period, int $due_in ) use ( $product, &$made ): Subscription {
 	$s = new Subscription();
 	$s->set_customer_id( 1 );
@@ -157,5 +162,7 @@ foreach ( $made as $s ) {
 	}
 	$s->delete( true );
 }
+
+null === $policy ? delete_option( 'submex_catch_up_policy' ) : update_option( 'submex_catch_up_policy', $policy );
 
 submex_test_done( $fail );
