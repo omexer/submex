@@ -42,7 +42,7 @@ $harness = new class() implements \Submex\Gateways\Recurring_Gateway {
 	public function update_payment_method( Subscription $s, string $t ): bool { return true; }
 };
 
-// What Pro's bKash and SSLCommerz are: a pay-by-link gateway under its own id.
+// What Pro's SSLCommerz is: a pay-by-link gateway under its own id.
 $link_gateway = new class() extends Manual_Gateway {
 	public function id(): string { return 'sk_test_pay_link'; }
 };

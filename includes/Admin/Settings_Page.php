@@ -278,7 +278,7 @@ class Settings_Page {
 			'payments'           => array(
 				'label'    => __( 'Payments', 'submex' ),
 				'icon'     => '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6.5 15h3"/>',
-				'sections' => array( 'stripe', 'paypal', 'mollie', 'razorpay', 'xendit', 'square', 'authorize_net', 'braintree', 'adyen', 'gocardless', 'woopayments', 'paddle', 'bkash', 'sslcommerz' ),
+				'sections' => array( 'stripe', 'paypal', 'mollie', 'razorpay', 'xendit', 'square', 'authorize_net', 'braintree', 'adyen', 'gocardless', 'woopayments', 'paddle', 'sslcommerz' ),
 				'list'     => true,
 			),
 			self::FALLBACK_GROUP => array(
