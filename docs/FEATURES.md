@@ -40,6 +40,7 @@ Verification key:
 | Subscriptions read and saved through legacy (posts) order storage | Run (suite) | Broken before 0.18.6. End-to-end renewals on legacy storage are still not covered |
 | Hourly sweeper for missed renewals | Run | Asks for due subscriptions directly, soonest first; proven with 53 subscriptions. On legacy order storage, checked for SQL errors only |
 | Staging-clone protection | Run | A copied site refuses to bill |
+| Billing hold (`Billing\Billing_Hold`, meta `_submex_billing_hold`) | Run (suite) | A held subscription keeps its status but is never charged, ended, scheduled, reminded or swept (excluded in the sweep SQL), early/admin renew is refused, a customer-action renewal doesn't lapse into a failure, PayPal webhooks for it are logged, counted and ignored (and can be resent from PayPal later), and the customer doesn't see it. Release fires `submex_billing_hold_released( $sub, $reason )` once even when two processes release at once, logs how many events were ignored, and schedules nothing. Built for Submex Migration imports. Suite run on HPOS, legacy and HPOS with compatibility sync |
 | Activity log per subscription | Run | |
 | Ledger and activity rows removed with the subscription | Run | On deletion only, never on trashing, so a restore stays safe |
 

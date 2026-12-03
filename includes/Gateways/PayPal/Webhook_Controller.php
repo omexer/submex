@@ -2,6 +2,7 @@
 
 namespace Submex\Gateways\PayPal;
 
+use Submex\Billing\Billing_Hold;
 use Submex\Billing\Renewal_Order_Factory;
 use Submex\Billing\Renewal_Scheduler;
 use Submex\Data\Activity_Repository;
@@ -130,6 +131,21 @@ class Webhook_Controller {
 		}
 
 		$type = (string) ( $event['event_type'] ?? '' );
+
+		// While held (an import before cutover) the old plugin still records PayPal's payments;
+		// mirroring them here too would raise a second renewal order and receipt. The event id
+		// is logged and forgotten by the replay guard, so PayPal can resend it after the hold.
+		if ( Billing_Hold::is_held( $subscription ) ) {
+			delete_transient( self::SEEN_PREFIX . md5( (string) $event_id ) );
+			$this->activity->log(
+				$subscription->get_id(),
+				Activity_Repository::TYPE_NOTE,
+				sprintf( 'PayPal webhook ignored, billing is on hold: %s', $type ),
+				array( 'event_id' => (string) $event_id )
+			);
+			Billing_Hold::note_ignored( $subscription, 'PayPal webhook' );
+			return;
+		}
 
 		$this->activity->log(
 			$subscription->get_id(),

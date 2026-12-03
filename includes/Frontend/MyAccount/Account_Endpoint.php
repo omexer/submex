@@ -2,6 +2,7 @@
 
 namespace Submex\Frontend\MyAccount;
 
+use Submex\Billing\Billing_Hold;
 use Submex\Data\Activity_Repository;
 use Submex\Data\Subscription_Query;
 use Submex\Domain\Subscription;
@@ -299,7 +300,8 @@ class Account_Endpoint {
 			)
 		);
 
-		return array_filter( $found, static fn( $s ) => $s instanceof Subscription );
+		// A held subscription is not the customer's to see yet (an import, before the store switches over).
+		return array_filter( $found, static fn( $s ) => $s instanceof Subscription && ! Billing_Hold::is_held( $s ) );
 	}
 
 	private function owned_subscription( int $id ): ?Subscription {
@@ -311,7 +313,7 @@ class Account_Endpoint {
 
 		$user_id = get_current_user_id();
 
-		if ( ! $user_id || (int) $subscription->get_customer_id() !== $user_id ) {
+		if ( ! $user_id || (int) $subscription->get_customer_id() !== $user_id || Billing_Hold::is_held( $subscription ) ) {
 			return null;
 		}
 

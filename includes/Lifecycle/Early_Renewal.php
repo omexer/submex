@@ -40,7 +40,7 @@ final class Early_Renewal {
 	 * bills from a plan of its own, such as PayPal, has no way to bring a payment forward.
 	 */
 	public static function is_available_for( Subscription $subscription ): bool {
-		if ( ! self::is_offered() ) {
+		if ( ! self::is_offered() || \Submex\Billing\Billing_Hold::is_held( $subscription ) ) {
 			return false;
 		}
 
