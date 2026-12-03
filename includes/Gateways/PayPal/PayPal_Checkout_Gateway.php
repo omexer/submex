@@ -4,6 +4,7 @@ namespace Submex\Gateways\PayPal;
 
 use Submex\Admin\Gateway_Refusals;
 use Submex\Admin\Settings_Page;
+use Submex\Gateways\Settings_In_Panel;
 use Submex\Domain\Money;
 use Submex\Product\Line_Terms;
 use Submex\Product\Subscription_Product;
@@ -22,6 +23,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class PayPal_Checkout_Gateway extends \WC_Payment_Gateway {
 
+	use Settings_In_Panel;
+
 	public const ID = 'submex_paypal';
 
 	public function __construct(
@@ -37,6 +40,7 @@ class PayPal_Checkout_Gateway extends \WC_Payment_Gateway {
 		$this->init_form_fields();
 		$this->init_settings();
 
+		// No longer fields of their own: a value a store saved before stays, anything else is translated now.
 		$this->title       = $this->get_option( 'title', __( 'PayPal', 'submex' ) );
 		$this->description = $this->get_option( 'description', __( 'Approve a recurring payment with your PayPal account.', 'submex' ) );
 
@@ -53,21 +57,11 @@ class PayPal_Checkout_Gateway extends \WC_Payment_Gateway {
 
 	public function init_form_fields(): void {
 		$this->form_fields = array(
-			'enabled'     => array(
+			'enabled' => array(
 				'title'   => __( 'Enable/Disable', 'submex' ),
 				'type'    => 'checkbox',
 				'label'   => __( 'Offer PayPal for subscription purchases', 'submex' ),
 				'default' => 'no',
-			),
-			'title'       => array(
-				'title'   => __( 'Title', 'submex' ),
-				'type'    => 'text',
-				'default' => __( 'PayPal', 'submex' ),
-			),
-			'description' => array(
-				'title'   => __( 'Description', 'submex' ),
-				'type'    => 'textarea',
-				'default' => __( 'Approve a recurring payment with your PayPal account.', 'submex' ),
 			),
 		);
 	}

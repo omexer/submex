@@ -944,8 +944,10 @@ class Settings_Page {
 	/**
 	 * One section as a form of its own, outside this screen: a gateway's panel on its
 	 * WooCommerce page. It posts here, and the save comes back to wherever the section lives.
+	 *
+	 * @param bool $only_form The page's only settings form (Stripe, PayPal), so its button is the page's "Save changes".
 	 */
-	public function render_panel_form( string $section ): void {
+	public function render_panel_form( string $section, bool $only_form = false ): void {
 		printf( '<form class="submex-gateway-panel__form" method="post" action="%s">', esc_url( add_query_arg( 'page', self::SLUG, admin_url( 'admin.php' ) ) ) );
 		wp_nonce_field( self::NONCE, 'submex_settings_nonce' );
 		printf( '<input type="hidden" name="submex_section" value="%s" />', esc_attr( $section ) );
@@ -955,7 +957,7 @@ class Settings_Page {
 
 		printf(
 			'<p class="submex-gateway-panel__save"><button type="submit" class="button button-primary">%s</button></p></form>',
-			esc_html__( 'Save Submex settings', 'submex' )
+			$only_form ? esc_html__( 'Save changes', 'submex' ) : esc_html__( 'Save Submex settings', 'submex' )
 		);
 	}
 

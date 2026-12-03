@@ -4,6 +4,7 @@ namespace Submex\Gateways\Stripe;
 
 use Submex\Admin\Gateway_Refusals;
 use Submex\Admin\Settings_Page;
+use Submex\Gateways\Settings_In_Panel;
 use Submex\Product\Subscription_Product;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,6 +20,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 
+	use Settings_In_Panel;
+
 	public const ID = 'submex_stripe';
 
 	public const ACTION_CHECK_SESSION = 'submex_stripe_check_session';
@@ -33,6 +36,7 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 		$this->init_form_fields();
 		$this->init_settings();
 
+		// No longer fields of their own: a value a store saved before stays, anything else is translated now.
 		$this->title       = $this->get_option( 'title', __( 'Credit or debit card', 'submex' ) );
 		$this->description = $this->get_option( 'description', __( 'You will be redirected to Stripe to pay securely.', 'submex' ) );
 
@@ -49,21 +53,11 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 
 	public function init_form_fields(): void {
 		$this->form_fields = array(
-			'enabled'     => array(
+			'enabled' => array(
 				'title'   => __( 'Enable/Disable', 'submex' ),
 				'type'    => 'checkbox',
 				'label'   => __( 'Offer card payments for subscription purchases', 'submex' ),
 				'default' => 'no',
-			),
-			'title'       => array(
-				'title'   => __( 'Title', 'submex' ),
-				'type'    => 'text',
-				'default' => __( 'Credit or debit card', 'submex' ),
-			),
-			'description' => array(
-				'title'   => __( 'Description', 'submex' ),
-				'type'    => 'textarea',
-				'default' => __( 'You will be redirected to Stripe to pay securely.', 'submex' ),
 			),
 		);
 	}

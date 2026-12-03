@@ -24,6 +24,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  *         'tab'      => '',                            // Or a settings tab of its own, e.g. 'mollie_settings'.
  *         'url'      => '',                            // Where links to the section go; defaults to the first page above.
  *                                                    // A panel with only a url has no page yet: links go there.
+ *         'only_form' => false,                        // The page's only settings form, its button "Save changes":
+ *                                                    // for a gateway whose WooCommerce form is otherwise empty.
  *     )
  */
 final class Gateway_Panel {
@@ -40,13 +42,13 @@ final class Gateway_Panel {
 	}
 
 	/**
-	 * @return array<string, array{gateways: string[], tab: string, url: string}>
+	 * @return array<string, array{gateways: string[], tab: string, url: string, only_form: bool}>
 	 */
 	public static function panels(): array {
 		/**
 		 * Filter the Submex settings sections drawn on WooCommerce payment gateway pages.
 		 *
-		 * @param array<string, array{gateways?: string[], tab?: string, url?: string}> $panels Keyed by Submex settings section.
+		 * @param array<string, array{gateways?: string[], tab?: string, url?: string, only_form?: bool}> $panels Keyed by Submex settings section.
 		 */
 		$panels = (array) apply_filters( self::FILTER, array() );
 		$clean  = array();
@@ -63,9 +65,10 @@ final class Gateway_Panel {
 			}
 
 			$clean[ (string) $section ] = array(
-				'gateways' => $gateways,
-				'tab'      => $tab,
-				'url'      => $url,
+				'gateways'  => $gateways,
+				'tab'       => $tab,
+				'url'       => $url,
+				'only_form' => ! empty( $panel['only_form'] ),
 			);
 		}
 
@@ -176,10 +179,13 @@ final class Gateway_Panel {
 			return;
 		}
 
-		echo '<div class="submex-gateway-panel" id="submex-gateway-panel">';
-		printf( '<h2 class="submex-gateway-panel__title">%s</h2>', esc_html__( 'Submex subscriptions', 'submex' ) );
-		echo '<p class="submex-gateway-panel__lede">' . esc_html__( 'How Submex renews subscriptions paid this way. These settings have their own Save button.', 'submex' ) . '</p>';
-		$this->settings->render_panel_form( $section );
+		$only_form = self::panels()[ $section ]['only_form'];
+
+		printf(
+			'<div class="%s" id="submex-gateway-panel">',
+			esc_attr( 'submex-gateway-panel' . ( $only_form ? ' submex-gateway-panel--only-form' : '' ) )
+		);
+		$this->settings->render_panel_form( $section, $only_form );
 		echo '</div>';
 	}
 }
