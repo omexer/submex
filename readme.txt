@@ -301,6 +301,14 @@ Visit the support forum on WordPress.org or the plugin documentation. Replace th
 
 == Changelog ==
 
+= 1.4.0 =
+* Fixed: a subscription bought at a reduced or zero tax rate renewed at the Standard rate. New subscriptions and renewals now keep the product's tax class, and existing subscriptions that can still renew are corrected once in the background, with a note in each subscription's activity log showing the amount before and after. Customers who already renewed at the Standard rate may be owed the difference.
+* Stripe and PayPal payment pages now have one form: the Submex panel holds every setting, with a single Save changes button.
+* Fixed: the setup guide's payment gateway button now opens Submex → Integrations.
+* Fixed: keyboard focus no longer leaves an open dialog when you press Tab.
+* bKash is no longer listed under Submex → Settings.
+* For developers: new public hooks that let importers, such as Submex Migration, bring in subscriptions without billing or emailing customers until they are ready. Nothing changes for a store until an importer uses them. See docs/HOOKS.md.
+
 = 1.3.0 =
 * New: Submex → Add-ons lists optional features, each with its own on/off switch. Add-ons are off until you turn them on.
 * Fixed: "Save Submex settings" on a payment gateway page now saves, without a "Leave site?" warning.
@@ -377,6 +385,9 @@ Visit the support forum on WordPress.org or the plugin documentation. Replace th
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.4.0 =
+Reduced-rate subscriptions now renew at their correct tax rate; existing ones are corrected in the background. If you use Submex Pro, update it as well.
 
 = 1.2.3 =
 PayPal now keeps separate sandbox and live credentials, and WooCommerce product types get their price fields back. If you use Submex Pro, update it as well.
