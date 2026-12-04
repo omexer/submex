@@ -143,6 +143,8 @@ class Subscription_Factory {
 				'product_id'   => $item->get_product_id(),
 				'variation_id' => $item->get_variation_id(),
 				'quantity'     => $quantity,
+				// The class checkout taxed the line at; renewals copy it from here.
+				'tax_class'    => $item->get_tax_class(),
 				'subtotal'     => $recurring,
 				'total'        => $recurring,
 			)

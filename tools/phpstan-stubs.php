@@ -63,6 +63,15 @@ function as_get_scheduled_actions( $args = array(), $return_format = OBJECT ) {}
  */
 function as_has_scheduled_action( $hook, $args = null, $group = '' ): bool {}
 
+/**
+ * @param string $hook
+ * @param array  $args
+ * @param string $group
+ * @param bool   $unique
+ * @param int    $priority
+ */
+function as_enqueue_async_action( $hook, $args = array(), $group = '', $unique = false, $priority = 10 ): int {}
+
 class ActionScheduler_Store {
 	const STATUS_COMPLETE = 'complete';
 	const STATUS_PENDING  = 'pending';
