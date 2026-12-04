@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 Public API for importers such as Submex Migration (`docs/HOOKS.md`). Nothing changes for a store until an importer uses it.
 
@@ -13,6 +13,10 @@ Public API for importers such as Submex Migration (`docs/HOOKS.md`). Nothing cha
 * **Fixed: reduced-rate subscriptions renewed at the Standard rate.** A subscription bought at a reduced or zero tax rate was charged the Standard rate from its first renewal on, because the subscription line (`Checkout\Subscription_Factory::create`) and each renewal order line (`Billing\Renewal_Order_Factory::create`) were written without the line's tax class. Both now keep it, so **reduced-rate subscriptions will now renew at their correct rate**. Existing subscriptions are repaired once, in the background: `Billing\Line_Tax_Class_Restore` (Action Scheduler, group `submex`, 50 per batch, option `submex_line_tax_class_restored`) gives each line of a subscription that can still renew the tax class of its parent order's line, recalculates subscriptions that show tax, and adds an activity note with the amount before and after. Lines that already have a class, parents with the product at two classes, and ended subscriptions are left alone; subscriptions that show no tax keep their totals so the renewal-tax Repair still finds them. Customers who already renewed at the Standard rate may be owed the difference. New public constant `SUBMEX_RENEWAL_KEEPS_TAX_CLASS` (true) lets add-ons that predict a renewal's total know which rate applies. Tests: `test-renewal-tax` (reduced-rate checkout → renewal), `test-line-tax-class-restore`.
 
 * **Fixed: keyboard focus could leave an open dialog.** The shared `Dialog` (`@submex/ui`, `window.submex.ui.Dialog`) now keeps Tab and Shift+Tab inside while it is open: from the last control Tab goes to the first, from the first Shift+Tab goes to the last, focus that got behind the dialog comes back in, and a dialog with nothing to press keeps focus on itself. Hidden and disabled controls are skipped. Test: `src/ui/test/dialog.test.js`.
+
+* **Stripe and PayPal: the Submex panel is the only form.** Their WooCommerce forms no longer carry Title, Description or a second Enable switch; the panel below holds every setting and its button reads "Save changes". Extensions mark such a panel with the new `only_form` key of `submex_gateway_settings_panels`. Every gateway panel now sits inside WooCommerce's 30px side gutters, without its own title, intro or top border. Test: `test-own-gateway-pages`.
+* **Fixed: the setup guide's gateway button** now opens Submex → Integrations.
+* **bKash dropped** from Submex → Settings, since Pro no longer ships bKash renewals.
 
 ## 1.3.0
 
