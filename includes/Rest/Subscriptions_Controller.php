@@ -535,6 +535,14 @@ class Subscriptions_Controller {
 			);
 		}
 
+		if ( \Submex\Billing\Billing_Hold::is_held( $subscription ) ) {
+			return new \WP_Error(
+				'submex_billing_held',
+				__( 'Billing for this subscription is on hold, so it cannot be renewed yet.', 'submex' ),
+				array( 'status' => 409 )
+			);
+		}
+
 		if ( self::provider_bills( $subscription ) ) {
 			return new \WP_Error(
 				'submex_provider_bills',

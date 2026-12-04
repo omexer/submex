@@ -157,6 +157,11 @@ class Mailer {
 	 * Sent from the queue, not here: the status change is not saved yet, and may be undone in the same request.
 	 */
 	public function queue_reactivated( Subscription $subscription ): void {
+		// Checked here too: the queued email is sent later, outside the quiet scope.
+		if ( \Submex\Plugin::is_quiet() ) {
+			return;
+		}
+
 		if ( function_exists( 'as_enqueue_async_action' ) && $subscription->get_id() ) {
 			as_enqueue_async_action(
 				self::ACTION_REACTIVATED,
@@ -204,7 +209,7 @@ class Mailer {
 	 * Look the email up through WooCommerce so merchant settings are respected.
 	 */
 	private function dispatch( string $key, array $args ): void {
-		if ( ! function_exists( 'WC' ) || ! WC()->mailer() ) {
+		if ( \Submex\Plugin::is_quiet() || ! function_exists( 'WC' ) || ! WC()->mailer() ) {
 			return;
 		}
 

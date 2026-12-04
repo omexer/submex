@@ -62,7 +62,7 @@ class Renewal_Scheduler {
 
 	public function schedule_next( Subscription $subscription ): void {
 		$next = $subscription->get_next_payment();
-		if ( empty( $next ) ) {
+		if ( empty( $next ) || Billing_Hold::is_held( $subscription ) ) {
 			return;
 		}
 
@@ -150,7 +150,7 @@ class Renewal_Scheduler {
 		$subscription = wc_get_order( (int) $subscription_id );
 		$status       = $subscription instanceof Subscription ? $subscription->get_status_enum() : null;
 
-		if ( ! $subscription instanceof Subscription || ! $status || ! $status->is_billable() ) {
+		if ( ! $subscription instanceof Subscription || ! $status || ! $status->is_billable() || Billing_Hold::is_held( $subscription ) ) {
 			return;
 		}
 
@@ -205,6 +205,10 @@ class Renewal_Scheduler {
 
 	public function schedule_at( int $subscription_id, int $timestamp ): void {
 		if ( ! function_exists( 'as_schedule_single_action' ) ) {
+			return;
+		}
+
+		if ( Billing_Hold::is_held( $subscription_id ) ) {
 			return;
 		}
 
@@ -312,15 +316,16 @@ class Renewal_Scheduler {
 		$ending = 'wc-' . Subscription_Status::PendingCancel->value;
 
 		// A renewal awaiting its gateway's answer cannot move until that answer comes; queuing it only uses up the batch.
+		// A held subscription is left out here, not after the query, so a large import cannot starve real renewals.
 		$pending = Charge_Slot_Repository::STATE_PENDING;
 		$slots   = $wpdb->prefix . 'submex_charge_slot';
 
 		if ( $hpos ) {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- no API filters orders by meta and status together.
-			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT o.id FROM %i o LEFT JOIN %i m ON m.order_id = o.id AND m.meta_key = %s WHERE o.type = %s AND ( ( o.status IN ( %s, %s, %s ) AND m.meta_value <> '' AND m.meta_value <= %s ) OR ( o.status = %s AND COALESCE( m.meta_value, '' ) = '' ) ) AND NOT EXISTS ( SELECT 1 FROM %i s WHERE s.subscription_id = o.id AND s.state = %s ) ORDER BY m.meta_value ASC, o.id ASC LIMIT %d OFFSET %d", $wpdb->prefix . 'wc_orders', $wpdb->prefix . 'wc_orders_meta', '_submex_next_payment', Subscription::TYPE, $active, $trialling, $ending, $cutoff, $ending, $slots, $pending, $limit, $offset ) );
+			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT o.id FROM %i o LEFT JOIN %i m ON m.order_id = o.id AND m.meta_key = %s WHERE o.type = %s AND ( ( o.status IN ( %s, %s, %s ) AND m.meta_value <> '' AND m.meta_value <= %s ) OR ( o.status = %s AND COALESCE( m.meta_value, '' ) = '' ) ) AND NOT EXISTS ( SELECT 1 FROM %i s WHERE s.subscription_id = o.id AND s.state = %s ) AND NOT EXISTS ( SELECT 1 FROM %i h WHERE h.order_id = o.id AND h.meta_key = %s AND h.meta_value <> '' ) ORDER BY m.meta_value ASC, o.id ASC LIMIT %d OFFSET %d", $wpdb->prefix . 'wc_orders', $wpdb->prefix . 'wc_orders_meta', '_submex_next_payment', Subscription::TYPE, $active, $trialling, $ending, $cutoff, $ending, $slots, $pending, $wpdb->prefix . 'wc_orders_meta', Billing_Hold::META, $limit, $offset ) );
 		} else {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- no API filters orders by meta on legacy storage.
-			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s WHERE p.post_type = %s AND ( ( p.post_status IN ( %s, %s, %s ) AND m.meta_value <> '' AND m.meta_value <= %s ) OR ( p.post_status = %s AND COALESCE( m.meta_value, '' ) = '' ) ) AND NOT EXISTS ( SELECT 1 FROM %i s WHERE s.subscription_id = p.ID AND s.state = %s ) ORDER BY m.meta_value ASC, p.ID ASC LIMIT %d OFFSET %d", '_submex_next_payment', Subscription::TYPE, $active, $trialling, $ending, $cutoff, $ending, $slots, $pending, $limit, $offset ) );
+			$ids = $wpdb->get_col( $wpdb->prepare( "SELECT p.ID FROM {$wpdb->posts} p LEFT JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key = %s WHERE p.post_type = %s AND ( ( p.post_status IN ( %s, %s, %s ) AND m.meta_value <> '' AND m.meta_value <= %s ) OR ( p.post_status = %s AND COALESCE( m.meta_value, '' ) = '' ) ) AND NOT EXISTS ( SELECT 1 FROM %i s WHERE s.subscription_id = p.ID AND s.state = %s ) AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} h WHERE h.post_id = p.ID AND h.meta_key = %s AND h.meta_value <> '' ) ORDER BY m.meta_value ASC, p.ID ASC LIMIT %d OFFSET %d", '_submex_next_payment', Subscription::TYPE, $active, $trialling, $ending, $cutoff, $ending, $slots, $pending, Billing_Hold::META, $limit, $offset ) );
 		}
 
 		return array_map( 'intval', (array) $ids );
