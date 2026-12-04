@@ -1,9 +1,25 @@
 import { useEffect, useRef } from '@wordpress/element';
 import { cn } from '../../lib/utils';
 
+const FOCUSABLE =
+	'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * The controls Tab can reach inside the panel, in order (none inside a `hidden` part).
+ *
+ * @param {HTMLElement} panel
+ * @return {HTMLElement[]} Controls.
+ */
+function focusables( panel ) {
+	return [ ...panel.querySelectorAll( FOCUSABLE ) ].filter(
+		( el ) => ! el.closest( '[hidden]' )
+	);
+}
+
 /**
  * A small modal: overlay, focus moved in on open and back on close, Escape and the
- * overlay cancel. Not the native <dialog>, which the admin's test DOM does not support.
+ * overlay cancel, and Tab / Shift+Tab kept inside while it is open (aria-modal).
+ * Not the native <dialog>, which the admin's test DOM does not support.
  *
  * @param {Object}   props
  * @param {boolean}  props.open
@@ -38,6 +54,35 @@ export function Dialog( {
 		const onKey = ( event ) => {
 			if ( event.key === 'Escape' ) {
 				onClose();
+				return;
+			}
+
+			if ( event.key !== 'Tab' || ! panel.current ) {
+				return;
+			}
+
+			const items = focusables( panel.current );
+			const active = panel.current.ownerDocument.activeElement;
+
+			if ( ! items.length ) {
+				event.preventDefault();
+				panel.current.focus();
+				return;
+			}
+
+			const head = items[ 0 ];
+			const last = items[ items.length - 1 ];
+			const inside = panel.current.contains( active );
+
+			if (
+				event.shiftKey &&
+				( ! inside || active === head || active === panel.current )
+			) {
+				event.preventDefault();
+				last.focus();
+			} else if ( ! event.shiftKey && ( ! inside || active === last ) ) {
+				event.preventDefault();
+				head.focus();
 			}
 		};
 		panel.current?.ownerDocument.addEventListener( 'keydown', onKey );
