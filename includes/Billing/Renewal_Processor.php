@@ -83,6 +83,12 @@ class Renewal_Processor {
 			return;
 		}
 
+		// Before anything else: a held subscription must neither be charged, nor resumed, nor ended.
+		if ( Billing_Hold::is_held( $subscription ) ) {
+			$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, 'Renewal skipped: billing is on hold.' );
+			return;
+		}
+
 		$status = $subscription->get_status_enum();
 
 		if ( Subscription_Status::PendingCancel === $status ) {
@@ -659,6 +665,12 @@ class Renewal_Processor {
 		}
 
 		$subscription_id = (int) $slot->subscription_id;
+
+		// Failing it now would put a held subscription on hold and email the customer; look again once a day.
+		if ( Billing_Hold::is_held( $subscription_id ) ) {
+			as_schedule_single_action( time() + DAY_IN_SECONDS, self::ACTION_LAPSE, array( 'order_id' => $order->get_id() ), Renewal_Scheduler::GROUP );
+			return;
+		}
 
 		if ( ! $this->lock->acquire( $subscription_id ) ) {
 			as_schedule_single_action( time() + HOUR_IN_SECONDS, self::ACTION_LAPSE, array( 'order_id' => $order->get_id() ), Renewal_Scheduler::GROUP );

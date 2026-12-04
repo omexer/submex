@@ -4,7 +4,7 @@
  * What a merchant needs on arrival, in the order they need it: finish setting up, see
  * how the business is doing, see what needs them, and get to everything else.
  */
-import { useEffect, useState } from '@wordpress/element';
+import { Component, useEffect, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import {
@@ -19,13 +19,88 @@ import {
 	Skeleton,
 	Stat,
 } from '@submex/ui';
-import { registerRoute } from '@submex/shell';
+import { applyFilters, dashboardHooks, registerRoute } from '@submex/shell';
 
 const TONE = {
 	bad: 'sb-bg-destructive',
 	warn: 'sb-bg-amber-500',
 	good: 'sb-bg-success',
 };
+
+// One extension's broken card must not take the Overview down with it.
+class CardBoundary extends Component {
+	constructor( props ) {
+		super( props );
+		this.state = { failed: false };
+	}
+
+	static getDerivedStateFromError() {
+		return { failed: true };
+	}
+
+	componentDidCatch( error ) {
+		// eslint-disable-next-line no-console
+		console.error(
+			`Submex dashboard card "${ this.props.name }" failed`,
+			error
+		);
+	}
+
+	render() {
+		return this.state.failed ? null : this.props.children;
+	}
+}
+
+// Rendered as a child, so an exception in render() is caught by the boundary around it.
+function ExtraCard( { card, data } ) {
+	return card.render( { data } ) ?? null;
+}
+
+/**
+ * Cards other plugins add through `submex.dashboard.cards`, valid ones only, sorted by order.
+ *
+ * @param {Object} data The dashboard data, passed to each card's render.
+ */
+export function extraCards( data ) {
+	let cards;
+
+	// A plugin's filter callback runs here, outside any card's boundary.
+	try {
+		cards = applyFilters( dashboardHooks.cards, [], { data } );
+	} catch ( error ) {
+		// eslint-disable-next-line no-console
+		console.error( 'A submex.dashboard.cards filter failed', error );
+		return [];
+	}
+
+	if ( ! Array.isArray( cards ) ) {
+		return [];
+	}
+
+	const seen = new Set();
+
+	return cards
+		.filter( ( card ) => {
+			const valid =
+				card &&
+				typeof card.key === 'string' &&
+				'' !== card.key &&
+				typeof card.render === 'function' &&
+				! seen.has( card.key );
+
+			if ( valid ) {
+				seen.add( card.key );
+			}
+
+			return valid;
+		} )
+		.map( ( card, index ) => ( {
+			...card,
+			order: Number.isFinite( card.order ) ? card.order : 10,
+			index,
+		} ) )
+		.sort( ( a, b ) => a.order - b.order || a.index - b.index );
+}
 
 function statusVariant( status ) {
 	if ( 'submex-active' === status || 'submex-trialling' === status ) {
@@ -301,6 +376,18 @@ export function Dashboard( { onFail } ) {
 					</Button>
 				</div>
 			</div>
+
+			{ extraCards( data ).map( ( card ) => (
+				<div
+					key={ card.key }
+					className="sb-mb-6"
+					data-submex-card={ card.key }
+				>
+					<CardBoundary name={ card.key }>
+						<ExtraCard card={ card } data={ data } />
+					</CardBoundary>
+				</div>
+			) ) }
 
 			{ setupDone ? null : <Setup setup={ setup } create={ create } /> }
 

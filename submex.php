@@ -126,6 +126,7 @@ add_action(
 		}
 
 		require_once SUBMEX_PATH . 'includes/autoload.php';
+		require_once SUBMEX_PATH . 'includes/functions.php';
 
 		\Submex\Plugin::instance()->boot();
 	},

@@ -85,6 +85,9 @@ final class Plugin {
 
 	private static ?Plugin $instance = null;
 
+	/** How many quietly() calls are running; a counter so nested scopes stay quiet until the outer one ends. */
+	private static int $quiet_depth = 0;
+
 	private bool $booted = false;
 
 	/** @var array<string, object> */
@@ -396,6 +399,33 @@ final class Plugin {
 
 	public function get( string $id ): ?object {
 		return $this->services[ $id ] ?? null;
+	}
+
+	/**
+	 * Run a write that must not reach customers or other systems: no emails, no role
+	 * changes, no integration tags, and (in Pro) no webhooks, messages or access grants.
+	 * Built for imports and their rollback, which save subscriptions in their real status
+	 * without anything having happened to them. The data is still saved and logged.
+	 *
+	 * Listeners check `submex_is_quiet()` and return early. Scopes nest, and the scope
+	 * ends even when the callback throws.
+	 *
+	 * @template T
+	 * @param callable(): T $callback
+	 * @return T
+	 */
+	public static function quietly( callable $callback ) {
+		++self::$quiet_depth;
+
+		try {
+			return $callback();
+		} finally {
+			--self::$quiet_depth;
+		}
+	}
+
+	public static function is_quiet(): bool {
+		return self::$quiet_depth > 0;
 	}
 
 	/**
