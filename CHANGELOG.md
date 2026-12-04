@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Public API for importers such as Submex Migration (`docs/HOOKS.md`). Nothing changes for a store until an importer uses it.
+
+* **Billing hold.** `Billing\Billing_Hold::hold( $sub, $reason )` keeps a subscription in its real status while nothing may bill it: no renewal, early or admin renewal (REST `renew_now` answers 409 `submex_billing_held`), overdue sweep (left out in the `due_ids` SQL on HPOS and legacy storage), reminder or customer-action lapse, and it is hidden in My Account. PayPal webhooks for it are logged, counted and ignored, and can be resent from PayPal later. `release()` claims the hold with one `DELETE`, so two processes releasing at once fire `submex_billing_hold_released( $sub, $reason )` once; it logs how many events were ignored and schedules nothing. Also `is_held()`, `reason()` and action `submex_billing_hold_placed`.
+* **Quiet scope.** `Plugin::quietly( callable )` and `submex_is_quiet()`: inside it the mailer sends and queues no Submex email, roles are neither granted nor taken away, and integrations are not called. Data and the activity log are still written. Scopes nest and end when the callback throws.
+* **Import announcement.** `Lifecycle\Import::announce( $sub, $context )` fires `submex_subscription_imported` once per saved subscription with `source`, `source_id` and `batch` always present, and logs where it came from. Extensions attach their own data there instead of `submex_configure_subscription`.
+* **Overview cards from other plugins.** JS filter `submex.dashboard.cards` (`window.submex.shell.dashboardHooks.cards`) adds `{ key, render, order }` cards above the setup card; each renders in its own error boundary.
+* Tests pin the renewal-mode rules importers rely on: `_submex_auto_renew = no` ends a subscription at its due date on every payment method, and the manual method renews through the renewal order's pay link.
+
 ## 1.3.0
 
 * **Fixed: saving a gateway's Submex panel.** On a WooCommerce payment page (Stripe, PayPal), "Save Submex settings" could do nothing. WooCommerce's payment pages remove wp-admin's 65px clearance under the content, so the absolutely placed admin footer covered the lower half of the button and took its clicks; the panel now keeps that clearance itself (`.submex-gateway-panel` in `assets/css/admin.css`). WooCommerce's settings script also set its "changes may not be saved" warning on any edit in the panel and cleared it only for its own Save button, so Chrome asked "Leave site?" before saving; `assets/js/admin.js` now clears that warning when the panel is submitted. The warning stays when a field of WooCommerce's own form on the same page was changed, because those changes are not saved by the panel and would be lost. Jest: `tests/js/test/gateway-panel-unload.test.js`.
