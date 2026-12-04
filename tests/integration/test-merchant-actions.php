@@ -457,6 +457,7 @@ $plugin->get( 'gateways' )->add(
 );
 $with_hosted = array_values( array_filter( ( new \Submex\Admin\Setup_Guide( $plugin->get( 'scheduler' ) ) )->steps(), static fn( $step ) => str_contains( strtolower( (string) ( $step['title'] ?? '' ) ), 'payment' ) ) )[0] ?? array();
 $check( 'a connected hosted gateway ticks it', true === ( $with_hosted['done'] ?? false ) && str_contains( (string) ( $with_hosted['detail'] ?? '' ), 'Hosted harness' ), $with_hosted );
+$check( 'its button opens Submex → Integrations, where gateways live', str_contains( (string) ( $payment_step['action']['url'] ?? '' ), 'page=submex-integrations' ), $payment_step['action'] ?? null );
 $check( 'a gateway only ticks the step if it is really offered', (bool) ( $payment_step['done'] ?? false ) === (bool) $offered, array( $payment_step['done'] ?? null, array_keys( $offered ) ) );
 
 foreach ( $made as $thing ) {
