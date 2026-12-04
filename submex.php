@@ -32,6 +32,14 @@ define( 'SUBMEX_MIN_WP', '6.5' );
 define( 'SUBMEX_MIN_WC', '8.0' );
 
 /**
+ * Public API: subscription and renewal order lines keep the checkout line's tax class.
+ * Before this, renewals were taxed at the Standard rate whatever the product's class.
+ * Add-ons that predict a renewal's total (Submex Migration's price check) read this
+ * instead of guessing from the version number.
+ */
+define( 'SUBMEX_RENEWAL_KEEPS_TAX_CLASS', true );
+
+/**
  * Collect unmet requirements. Empty array means we are good to boot.
  */
 function submex_unmet_requirements() {

@@ -20,6 +20,8 @@ $gateway = new class() implements Recurring_Gateway {
 	public array $charged = array();
 	/** @var string[] */
 	public array $taxes = array();
+	/** @var \WC_Order[] */
+	public array $renewals = array();
 	public function id(): string { return 'submex_test_renewal_tax'; }
 	public function title(): string { return 'Renewal tax harness'; }
 	public function model(): Gateway_Model { return Gateway_Model::Tokenized; }
@@ -28,6 +30,7 @@ $gateway = new class() implements Recurring_Gateway {
 	public function charge_renewal( Subscription $s, \WC_Order $r, string $k ): Charge_Result {
 		$this->charged[] = wc_format_decimal( $r->get_total(), 2 );
 		$this->taxes[]   = wc_format_decimal( $r->get_total_tax(), 2 );
+		$this->renewals[] = $r;
 		return Charge_Result::success( 'c-' . $r->get_id() );
 	}
 	public function reconcile( Subscription $s, string $k ): ?Charge_Result { return null; }
@@ -63,12 +66,13 @@ $rates = array(
 WC_Cache_Helper::invalidate_cache_group( 'taxes' );
 
 $products = array();
-$product  = static function ( string $price, bool $taxable ) use ( &$products ): WC_Product {
+$product  = static function ( string $price, bool $taxable, string $tax_class = '' ) use ( &$products ): WC_Product {
 	$p = new \Submex\Product\Simple_Subscription();
 	$p->set_name( 'SK renewal tax probe' );
 	$p->set_status( 'publish' );
 	$p->set_regular_price( $price );
 	$p->set_tax_status( $taxable ? 'taxable' : 'none' );
+	$p->set_tax_class( $tax_class );
 	$p->update_meta_data( \Submex\Product\Subscription_Product::META_PERIOD, 'month' );
 	$p->update_meta_data( \Submex\Product\Subscription_Product::META_INTERVAL, 1 );
 	$p->save();
@@ -129,6 +133,9 @@ $buy_and_renew = static function ( WC_Product $p, string $country, int $qty = 1,
 	$before = count( $gateway->charged );
 	$plugin->get( 'processor' )->process( $sub->get_id() );
 	$charged = $gateway->charged[ $before ] ?? 'none';
+	$lines   = array_values( wc_get_order( $sub->get_id() )->get_items() );
+	$renewal = $gateway->renewals[ $before ] ?? null;
+	$rlines  = $renewal ? array_values( $renewal->get_items() ) : array();
 	$monthly = $plugin->get( 'stats' )->monthly_value( wc_get_order( $sub->get_id() ) )->decimal();
 
 	global $wpdb;
@@ -145,6 +152,8 @@ $buy_and_renew = static function ( WC_Product $p, string $country, int $qty = 1,
 		'shows'        => $shows,
 		'mrr'          => $monthly,
 		'renewal_tax'  => $gateway->taxes[ $before ] ?? 'none',
+		'line_class'   => $lines ? $lines[0]->get_tax_class() : 'none',
+		'renewal_class' => $rlines ? $rlines[0]->get_tax_class() : 'none',
 	);
 };
 
@@ -192,6 +201,18 @@ $check( 'a VAT-exempt customer pays no tax at checkout or renewal', '10.00' === 
 $got = $buy_and_renew( $product( '10.00', true ), 'GB' );
 $check( 'monthly recurring revenue leaves tax out, the same whichever way prices are entered', '10.00' === $got['mrr'] && $mrr_inclusive === $got['mrr'], array( $mrr_inclusive, $got['mrr'] ) );
 
+echo "\nReduced-rate products (5% class)\n";
+WC_Tax::create_tax_class( 'SK Reduced', 'sk-reduced' );
+$rates[] = WC_Tax::_insert_tax_rate( array( 'tax_rate_country' => 'GB', 'tax_rate' => '5.0000', 'tax_rate_name' => 'Reduced', 'tax_rate_priority' => 1, 'tax_rate_compound' => 0, 'tax_rate_shipping' => 0, 'tax_rate_order' => 0, 'tax_rate_class' => 'sk-reduced' ) );
+WC_Cache_Helper::invalidate_cache_group( 'taxes' );
+
+$got = $buy_and_renew( $product( '10.00', true, 'sk-reduced' ), 'GB' );
+$check( 'checkout charges the reduced rate', '10.50' === $got['checkout'] && '0.50' === $got['checkout_tax'], $got );
+$check( 'the subscription keeps the line\'s tax class', 'sk-reduced' === $got['line_class'], $got );
+$check( 'the renewal charges the reduced rate, not Standard', '10.50' === $got['renewal'] && '0.50' === $got['renewal_tax'], $got );
+$check( 'the renewal order line carries the class', 'sk-reduced' === $got['renewal_class'], $got );
+$check( 'which is what the subscription shows', '10.50' === $got['shows'], $got );
+
 echo "\nRounding: price x quantity x rate x rounding setting\n";
 foreach ( array( 'yes', 'no' ) as $inclusive ) {
 	update_option( 'woocommerce_prices_include_tax', $inclusive );
@@ -225,6 +246,7 @@ foreach ( $products as $id ) {
 foreach ( $rates as $rate_id ) {
 	WC_Tax::_delete_tax_rate( $rate_id );
 }
+WC_Tax::delete_tax_class_by( 'slug', 'sk-reduced' );
 foreach ( $saved as $name => $value ) {
 	null === $value ? delete_option( $name ) : update_option( $name, $value );
 }

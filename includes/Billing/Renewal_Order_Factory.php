@@ -36,6 +36,8 @@ class Renewal_Order_Factory {
 					'product_id'   => $item->get_product_id(),
 					'variation_id' => $item->get_variation_id(),
 					'quantity'     => $item->get_quantity(),
+					// Without it calculate_taxes() charges a reduced-rate product at the Standard rate.
+					'tax_class'    => $item->get_tax_class(),
 					'subtotal'     => $item->get_subtotal(),
 					'total'        => $item->get_total(),
 				)

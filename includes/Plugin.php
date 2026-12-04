@@ -10,6 +10,7 @@ use Submex\Billing\Lock;
 use Submex\Billing\Renewal_Order_Factory;
 use Submex\Billing\Renewal_Processor;
 use Submex\Billing\Renewal_Scheduler;
+use Submex\Billing\Line_Tax_Class_Restore;
 use Submex\Billing\Renewal_Tax_Repair;
 use Submex\Data\Activity_Repository;
 use Submex\Data\Charge_Slot_Repository;
@@ -130,6 +131,9 @@ final class Plugin {
 
 		$this->services['tax_repair'] = new Renewal_Tax_Repair( $this->services['activity'] );
 		$this->services['tax_repair']->register();
+
+		$this->services['tax_class_restore'] = new Line_Tax_Class_Restore( $this->services['activity'] );
+		$this->services['tax_class_restore']->register();
 
 		$this->services['processor'] = new Renewal_Processor(
 			$this->services['charge_slots'],

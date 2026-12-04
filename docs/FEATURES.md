@@ -36,6 +36,7 @@ Verification key:
 | Cancelled at period end ends on time | Run (suite) | Before 0.18.5 these stayed in Pending cancel for ever. An unknown charge is reconciled first; a pending renewal is waited for |
 | Per-subscription lock is exclusive | Run (suite) | `INSERT IGNORE` of an `expiry\|uuid` value; release deletes only its own value. Before 0.19.2 two workers could both hold it on WP 6.9 |
 | Renewal tax in tax-inclusive stores | Run (suite) | Line stored ex-tax, so renewal = checkout across prices, quantities, rates and rounding, on PHP 8.1 and 8.4. Before 0.19.4 tax was added twice |
+| Renewal tax for reduced / zero-rate products | Run (suite) | Subscription and renewal lines keep the checkout line's tax class (`test-renewal-tax`). Older subscriptions get it back from the parent order line in a one-time background upgrade (`test-line-tax-class-restore`) |
 | VAT exemption carried to renewals | Run (suite) | From the parent order to the subscription and each renewal order, with a fallback to the parent order for older subscriptions |
 | Subscriptions read and saved through legacy (posts) order storage | Run (suite) | Broken before 0.18.6. End-to-end renewals on legacy storage are still not covered |
 | Hourly sweeper for missed renewals | Run | Asks for due subscriptions directly, soonest first; proven with 53 subscriptions. On legacy order storage, checked for SQL errors only |
