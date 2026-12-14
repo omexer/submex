@@ -195,7 +195,7 @@ $check( 'display settings save', 200 === $saved->get_status() && 24 === $stored[
 $check( '  keeping what they did not name', 14 === $stored['description_size'] && 'Keep Subscription' === $stored['keep_text'] );
 $check( '  the title as plain text', 'Wait a moment' === $stored['title'], $stored['title'] );
 $check( '  the description through the allowlist before it is stored', ! str_contains( $stored['description'], 'script' ) && ! str_contains( $stored['description'], 'onclick' ) && ! str_contains( $stored['description'], '<img' ) && ! str_contains( $stored['description'], 'javascript:' ) && ! str_contains( $stored['description'], '<h1' ), $stored['description'] );
-$check( '  keeping p, strong, u, lists and a safe link', str_contains( $stored['description'], '<strong>there</strong>' ) && str_contains( $stored['description'], '<u>really</u>' ) && str_contains( $stored['description'], '<ul><li>one</li></ul>' ) && str_contains( $stored['description'], '<a href="https://example.test/help" target="_blank" rel="noopener">help</a>' ), $stored['description'] );
+$check( '  keeping p, strong, u, lists and a safe link', str_contains( $stored['description'], '<strong>there</strong>' ) && str_contains( $stored['description'], '<u>really</u>' ) && str_contains( $stored['description'], '<ul><li>one</li></ul>' ) && 1 === preg_match( '#<a (?=[^>]*href="https://example\.test/help")(?=[^>]*target="_blank")(?=[^>]*rel="noopener")[^>]*>help</a>#', $stored['description'] ), $stored['description'] );
 
 $message = $rest( 'POST', '/submex/v1/retention/messages/cancel', array( 'title' => '<i>Done</i>', 'description' => 'Bye <em>now</em><script>x()</script>', 'button_text' => 'Back' ) );
 $cancel  = Retention_Flow::message( 'cancel' );

@@ -117,9 +117,11 @@ $make_old = static function ( Subscription $sub ) use ( $since ): Subscription {
 	return wc_get_order( $sub->get_id() );
 };
 
-$renew = static function ( Subscription $sub ) use ( $plugin, $gateway, &$orders ): string {
+$renewals = 0;
+$renew    = static function ( Subscription $sub ) use ( $plugin, $gateway, &$orders, &$renewals ): string {
 	$sub = wc_get_order( $sub->get_id() );
-	$sub->set_next_payment( gmdate( 'Y-m-d H:i:s', time() - MINUTE_IN_SECONDS ) );
+	// A due date of its own each time: two renewals in the same second would share one, and the processor rightly refuses a due date already billed.
+	$sub->set_next_payment( gmdate( 'Y-m-d H:i:s', time() - MINUTE_IN_SECONDS + ( ++$renewals ) ) );
 	$sub->save();
 	$before = count( $gateway->charged );
 	$plugin->get( 'processor' )->process( $sub->get_id() );
