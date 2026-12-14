@@ -259,6 +259,13 @@ class Subscription_Factory {
 			return;
 		}
 
+		// The subscription was made on the first checkout attempt; a retry paid with another method must renew with that one.
+		$method = $order->get_payment_method();
+		if ( '' !== $method && $method !== $subscription->get_payment_method() ) {
+			$subscription->set_payment_method( $method );
+			$subscription->set_payment_method_title( $order->get_payment_method_title() );
+		}
+
 		if ( Subscription_Status::Pending === $status ) {
 			$subscription->transition_to( $target );
 		}

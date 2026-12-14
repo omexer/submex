@@ -4,7 +4,7 @@ Tags: woocommerce, subscriptions, recurring payments, billing, memberships
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.4.0
+Stable tag: 1.4.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -300,6 +300,11 @@ Visit the support forum on WordPress.org or the plugin documentation. Replace th
 10. Payment gateway settings.
 
 == Changelog ==
+
+= 1.4.1 =
+* Fixed: when a customer's first payment failed and they paid the same order with another payment method, the subscription kept the first method, so its renewals went to the wrong gateway and the card was not saved. The subscription now renews with the method that paid.
+* Renewals needing attention: a renewal charge with no answer from its payment provider for more than 24 hours is listed under Settings → General → Health, where you can record whether it was paid after checking with the provider.
+* Fixed: a renewal whose outcome was unknown could be sent again or given up on while it might already have been paid. It now waits for you under Renewals needing attention.
 
 = 1.4.0 =
 * Fixed: a subscription bought at a reduced or zero tax rate renewed at the Standard rate. New subscriptions and renewals now keep the product's tax class, and existing subscriptions that can still renew are corrected once in the background, with a note in each subscription's activity log showing the amount before and after. Customers who already renewed at the Standard rate may be owed the difference.
