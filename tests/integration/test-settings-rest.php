@@ -217,7 +217,8 @@ $post( 'customer_controls', array( Cancellation_Policy::OPTION => 'maybe' ) );
 $check( 'a switch sent anything but on is saved as off', 'no' === get_option( Cancellation_Policy::OPTION ) );
 
 $post( 'submex_test_extra', array( 'submex_test_extra_note' => 'Hello <script>alert(1)</script><strong>there</strong>', 'submex_test_extra_path' => 'C:\\shop\\files' ) );
-$check( 'a textarea is kept to safe HTML', 'Hello alert(1)<strong>there</strong>' === get_option( 'submex_test_extra_note' ), get_option( 'submex_test_extra_note' ) );
+// Before WordPress 7.2 kses kept a script's text and dropped only its tags; since then it drops both.
+$check( 'a textarea is kept to safe HTML', in_array( get_option( 'submex_test_extra_note' ), array( 'Hello alert(1)<strong>there</strong>', 'Hello <strong>there</strong>' ), true ), get_option( 'submex_test_extra_note' ) );
 $check( 'a backslash survives the save', 'C:\\shop\\files' === get_option( 'submex_test_extra_path' ), get_option( 'submex_test_extra_path' ) );
 
 $sanitised = static fn( $value ) => 'charge_all' === $value ? 'rebase' : $value;

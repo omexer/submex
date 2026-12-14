@@ -225,7 +225,7 @@ $html = $render( 'customer_controls' );
 $row  = $row_of( $html, Cancellation_Policy::OPTION_WHEN );
 $check( 'a dependent row names its parent', $row && Cancellation_Policy::OPTION === $row->getAttribute( 'data-submex-show-if' ) );
 $check( 'and starts hidden while the parent is off', $row && str_contains( $row->getAttribute( 'class' ), 'is-hidden' ) );
-$check( 'its saved choice still drawn', str_contains( $html, 'value="' . Cancellation_Policy::IMMEDIATELY . '" selected' ) );
+$check( 'its saved choice still drawn', $row && 1 === ( new DOMXPath( $row->ownerDocument ) )->query( './/option[@value="' . Cancellation_Policy::IMMEDIATELY . '"][@selected]', $row )->length );
 $check( 'while off, the server reads the dependent setting as off too', ! Cancellation_Policy::is_immediate() );
 
 $post                                = $form_of( $html );

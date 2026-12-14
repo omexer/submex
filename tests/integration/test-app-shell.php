@@ -137,7 +137,8 @@ foreach ( $free_pages as $slug ) {
 	$check( '  every free route loads after the shell', $routes_ok );
 }
 
-$data = (string) wp_scripts()->get_data( App_Host::HANDLE, 'before' )[1];
+// Before WordPress 7.2 the inline data started with a stray `false`; join it rather than pick an index.
+$data = implode( "\n", array_filter( (array) wp_scripts()->get_data( App_Host::HANDLE, 'before' ), 'is_string' ) );
 $check(
 	'the shell is told the header links, with no Upgrade',
 	str_contains( $data, wp_json_encode( Page_Shell::header_links()['help'] ) ) && str_contains( $data, '"upgrade":""' ),

@@ -273,7 +273,16 @@ $check( 'everything checkable done, but steps only the provider can confirm rema
 $no_manual = $field;
 $no_manual['steps'] = array_values( array_filter( $field['steps'], static fn( $s ) => ! empty( $s['filled'] ) || isset( $s['done'] ) ) );
 $check( 'with every step checkable and done, it says it is set up', str_contains( Setup_Card::markup( $no_manual, array( $p . 'live' => 'yes', $p . 'live_id' => 'a', $p . 'live_secret' => 'b', $p . 'on' => 'yes' ) ), 'Testpay is set up' ) );
-$check( 'and the screen\'s HTML filter keeps all of it', wp_kses( $raw, Allowed_Html::form() ) === $raw );
+// Since WordPress 7.2 kses rewrites what it keeps (attribute order, entities), so compare it
+// with kses allowing every tag and attribute the markup has: any difference is something removed.
+$everything = array();
+foreach ( $xpath( $raw )->query( '//body//*' ) as $node ) {
+	foreach ( $node->attributes as $attribute ) {
+		$everything[ $node->nodeName ][ $attribute->name ] = true;
+	}
+	$everything[ $node->nodeName ] ??= array();
+}
+$check( 'and the screen\'s HTML filter keeps all of it', wp_kses( $raw, Allowed_Html::form() ) === wp_kses( $raw, $everything ) );
 
 echo "\n5. Stripe and PayPal\n";
 $fields_of = static fn( string $section ): array => array_column( array_filter( $screen->settings_for( $section ), static fn( $f ) => ! empty( $f['id'] ) ), null, 'id' );
