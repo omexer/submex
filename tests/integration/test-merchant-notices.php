@@ -274,7 +274,7 @@ $drawn = static function ( array $check ): string {
 	return (string) ob_get_clean();
 };
 // esc_url and wp_kses spell the ampersand differently; the store may list other renewals beside this one.
-$flat = static fn( string $html ): string => str_replace( array( '&#038;', '&amp;' ), '&', $html );
+$flat = static fn( string $html ): string => str_replace( array( '&#038;', '&#38;', '&amp;' ), '&', $html );
 $item = static function ( string $html ) use ( $flat, $late ): string {
 	preg_match( '#<li>(?:(?!</li>).)*subscription=' . $late->get_id() . '".*?</li>#s', $flat( $html ), $match );
 	return $match[0] ?? '';
