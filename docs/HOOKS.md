@@ -45,6 +45,20 @@ usually runs inside the quiet scope with a billing hold on: store data only.
   Each period raises an unpaid renewal order with a pay link, the subscription waits on hold
   with no deadline, and paying the order reactivates it and moves the next payment on.
 
+## Unknown charge outcomes
+
+- `Submex\Gateways\Charge_Result::resend_safe( string $message )`: from `reconcile()`, an
+  unknown outcome whose gateway keeps the idempotency key's answer, so re-sending the identical
+  request under the same key returns it (or makes the charge only if the first request never
+  arrived). Return it only while the provider still keeps the key. Submex re-sends only the live
+  slot, and only if it recorded when the slot was sent; a superseded slot, a subscription ending
+  or a slot with no send time holds it. `is_transient()` is true and `is_resend_safe()` tells it apart. Test for it with
+  `method_exists( Charge_Result::class, 'resend_safe' )`; on older versions return `error()`.
+- Filter `submex_unresolved_charge_hours` (int, default 24): how long a charge may stay unknown
+  before it is listed under Renewals needing attention and the notice shows.
+- `Renewal_Processor::resolve_unknown( $subscription_id, $period_index, $paid )`: what the two
+  admin actions call; false when the slot is no longer charging or a run holds the lock.
+
 ## Admin dashboard cards (JS)
 
 `wp.hooks` filter `submex.dashboard.cards` (also `window.submex.shell.dashboardHooks.cards`).

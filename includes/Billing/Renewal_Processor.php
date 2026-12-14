@@ -31,6 +31,12 @@ class Renewal_Processor {
 
 	private const META_PAID_WHILE_PENDING = '_submex_paid_while_pending';
 
+	/** On a renewal order: the key a person marked not paid, so the next run asks the gateway once before re-sending it. */
+	private const META_RELEASED_KEY = '_submex_released_key';
+
+	/** How many times a released charge's lookup may fail to answer before it is sent anyway. */
+	private const RELEASED_LOOKUPS = 3;
+
 	public function __construct(
 		private readonly Charge_Slot_Repository $slots,
 		private readonly Activity_Repository $activity,
@@ -220,6 +226,23 @@ class Renewal_Processor {
 		if ( Charge_Slot_Repository::STATE_CHARGING === $slot->state ) {
 			$verdict = $gateway->reconcile( $subscription, $this->slots->idempotency_key( $slot ) );
 
+			// Sent before send times were recorded, or cut off between start_charging and the send:
+			// the gateway may simply not show it, or no longer keep its key, so neither "no record"
+			// nor "safe to re-send" proves anything.
+			if ( ( ! $verdict || $verdict->is_resend_safe() ) && ! Charge_Slot_Repository::was_sent( $slot ) ) {
+				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Outcome of period %d unknown and it has no recorded send time, so it may still have landed. Check the gateway, then settle it under Submex → Settings → Renewals needing attention.', $slot->period_index ) );
+				$this->scheduler->schedule_retry( $subscription_id, (int) $slot->period_index );
+				return;
+			}
+
+			// The gateway keeps this key's answer, so asking again is the lookup; but only the live
+			// slot may be sent, since a re-send that never reached it before would charge now.
+			if ( $verdict && $verdict->is_resend_safe() && ! $this->slots->superseded( $slot ) ) {
+				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Outcome of period %d unknown; re-sending it under the same idempotency key, which the gateway answers with the original charge.', $slot->period_index ) );
+				$this->charge( $subscription, $gateway, $order, $slot );
+				return;
+			}
+
 			if ( $verdict ) {
 				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, 'Reconciled unknown charge: ' . $verdict->describe() );
 				$this->apply( $subscription, $order, $slot, $verdict );
@@ -243,6 +266,34 @@ class Renewal_Processor {
 				return;
 			}
 
+			// Released by a person as "not paid": ask the gateway before sending, since the provider may no
+			// longer keep the key that would stop a second charge. A lookup that cannot answer is asked
+			// again a few times; after that the person's word stands.
+			$released = (string) $order->get_meta( self::META_RELEASED_KEY );
+			$key      = $this->slots->idempotency_key( $slot );
+
+			if ( str_starts_with( $released, $key . '|' ) ) {
+				$asked   = (int) substr( $released, strlen( $key ) + 1 ) + 1;
+				$verdict = $gateway->reconcile( $subscription, $key );
+
+				if ( $verdict && $verdict->is_transient() && $asked < self::RELEASED_LOOKUPS ) {
+					$order->update_meta_data( self::META_RELEASED_KEY, $key . '|' . $asked );
+					$order->save_meta_data();
+					$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Charge for period %d was marked not paid, but the gateway could not be asked (%s); asking again before sending it.', $slot->period_index, $verdict->describe() ) );
+					$this->scheduler->schedule_retry( $subscription_id, (int) $slot->period_index );
+					return;
+				}
+
+				$order->delete_meta_data( self::META_RELEASED_KEY );
+				$order->save_meta_data();
+
+				if ( $verdict && ! $verdict->is_transient() ) {
+					$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, 'Charge marked not paid was found at the gateway: ' . $verdict->describe() );
+					$this->apply( $subscription, $order, $slot, $verdict );
+					return;
+				}
+			}
+
 			$slot = $this->slots->begin_retry( $subscription_id, (int) $slot->period_index );
 
 			// No longer failed since it was read, so something else has settled it.
@@ -252,6 +303,103 @@ class Renewal_Processor {
 		}
 
 		$this->charge( $subscription, $gateway, $order, $slot );
+	}
+
+	/**
+	 * A person settles a charge of unknown outcome after checking the gateway.
+	 *
+	 * Paid: recorded exactly as if the gateway had said so, without contacting it. Not paid:
+	 * the attempt is released under the same idempotency key and a run is queued, which
+	 * retries the live slot and refuses a superseded one as usual.
+	 *
+	 * @return bool False when the slot is no longer charging (settled meanwhile) or a run holds the lock.
+	 */
+	public function resolve_unknown( int $subscription_id, int $period_index, bool $paid ): bool {
+		if ( ! $this->lock->acquire( $subscription_id ) ) {
+			return false;
+		}
+
+		try {
+			$subscription = wc_get_order( $subscription_id );
+			$slot         = $this->slots->find( $subscription_id, $period_index );
+
+			// Waiting for the customer to confirm is not an unknown outcome; it lapses into a decline on its own.
+			if ( ! $subscription instanceof Subscription || ! $slot || Charge_Slot_Repository::STATE_CHARGING !== $slot->state || ! Unresolved_Charges::is_unknown( $slot ) ) {
+				return false;
+			}
+
+			$user  = wp_get_current_user();
+			$who   = $user->exists() ? $user->user_login : 'unknown user';
+			$order = $slot->renewal_order_id ? wc_get_order( (int) $slot->renewal_order_id ) : null;
+
+			if ( ! $paid ) {
+				$status = $subscription->get_status_enum();
+
+				// Not renewing any more: there is nothing to send again, and its order must not stay payable.
+				if ( ! $status || ! ( Subscription_Status::OnHold === $status || $status->is_billable() ) ) {
+					$this->slots->mark_abandoned( (int) $slot->id );
+
+					if ( $order instanceof \WC_Order && ! $order->is_paid() ) {
+						$order->update_status( 'cancelled', __( 'Marked not paid, and the subscription is not renewing.', 'submex' ) );
+					}
+
+					$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Charge for period %d marked not paid by %s; the subscription is not renewing, so it is abandoned.', $slot->period_index, $who ) );
+					return true;
+				}
+
+				if ( ! $order instanceof \WC_Order ) {
+					$order = $this->orders->create( $subscription, $slot );
+					$this->slots->attach_order( (int) $slot->id, $order->get_id() );
+				}
+
+				if ( ! $this->slots->release_charging( (int) $slot->id ) ) {
+					return false;
+				}
+
+				$order->update_meta_data( self::META_RELEASED_KEY, $this->slots->idempotency_key( $slot ) . '|0' );
+				$order->save_meta_data();
+
+				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Charge for period %d marked not paid by %s; the next run asks the gateway once more, then sends it again under the same idempotency key.', $slot->period_index, $who ) );
+				$this->scheduler->forget_unknown_retries( $subscription );
+				$this->scheduler->schedule_at( $subscription_id, time() );
+				return true;
+			}
+
+			if ( ! $order instanceof \WC_Order ) {
+				$order = $this->orders->create( $subscription, $slot );
+				$this->slots->attach_order( (int) $slot->id, $order->get_id() );
+			}
+
+			$superseded = $this->slots->superseded( $slot );
+
+			// Paid first, so the payment_complete hooks find nothing left to settle.
+			if ( ! $this->slots->settle_unpaid( (int) $slot->id, $order->get_id() ) ) {
+				return false;
+			}
+
+			$order->add_order_note( sprintf( /* translators: %s: user login */ __( 'Marked paid by %s: the renewal charge of unknown outcome was found at the payment provider.', 'submex' ), $who ) );
+
+			if ( ! $order->is_paid() ) {
+				$order->payment_complete();
+			}
+
+			$this->scheduler->forget_unknown_retries( $subscription );
+
+			// A duplicate of a period already paid: the schedule stays, and the customer likely paid twice.
+			if ( $superseded ) {
+				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Charge for period %d marked paid by %s, but that period starts on the same date as one already paid: the customer was likely charged twice. Check the payment provider and refund one.', $slot->period_index, $who ) );
+				return true;
+			}
+
+			$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Charge for period %d marked paid by %s after checking the gateway.', $slot->period_index, $who ) );
+
+			// As a payment taken outside the run: credit() moves the subscription on only as far as its status allows.
+			$this->credit( $subscription_id, $order, $slot );
+
+			return true;
+		} finally {
+			$this->lock->release( $subscription_id );
+		}
 	}
 
 	/**
@@ -589,6 +737,8 @@ class Renewal_Processor {
 
 		do_action( 'submex_before_renewal_charge', $subscription, $order );
 
+		$this->slots->mark_sent( (int) $slot->id );
+
 		$result = $gateway->charge_renewal( $subscription, $order, $key );
 
 		$this->apply( $subscription, $order, $slot, $result );
@@ -854,6 +1004,11 @@ class Renewal_Processor {
 
 		if ( $verdict && $verdict->is_transient() ) {
 			$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Could not confirm the outcome of period %d before ending; will check again.', $slot->period_index ) );
+			return false;
+		}
+
+		if ( ! $verdict && ! Charge_Slot_Repository::was_sent( $slot ) ) {
+			$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Could not confirm the outcome of period %d before ending: it has no recorded send time; will check again.', $slot->period_index ) );
 			return false;
 		}
 

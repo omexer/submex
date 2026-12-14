@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Migrator {
 
-	public const DB_VERSION = 3;
+	public const DB_VERSION = 4;
 
 	private const OPTION = 'submex_db_version';
 
@@ -32,6 +32,11 @@ class Migrator {
 		}
 
 		$this->install();
+
+		// dbDelta can fail quietly; without this column every charging slot reads as never sent. Try again next request.
+		if ( ! $this->charge_slot_has_column( 'sent_gmt' ) ) {
+			return;
+		}
 
 		// Autoloaded, since it is now read on every request.
 		update_option( self::OPTION, self::DB_VERSION, true );
@@ -96,6 +101,7 @@ class Migrator {
 				renewal_order_id BIGINT UNSIGNED NULL DEFAULT NULL,
 				created_gmt DATETIME NOT NULL,
 				pending_gmt DATETIME NULL DEFAULT NULL,
+				sent_gmt DATETIME NULL DEFAULT NULL,
 				PRIMARY KEY (id),
 				UNIQUE KEY uq_slot (subscription_id, period_index),
 				KEY idx_state (state, scheduled_for_gmt)
@@ -117,6 +123,13 @@ class Migrator {
 				KEY idx_sub (subscription_id)
 			) {$collate};"
 		);
+	}
+
+	private function charge_slot_has_column( string $column ): bool {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- schema check right after dbDelta; a cached answer would defeat it.
+		return (bool) $wpdb->get_var( $wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', $wpdb->prefix . 'submex_charge_slot', $column ) );
 	}
 
 	/**

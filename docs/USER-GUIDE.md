@@ -296,7 +296,7 @@ Health**. Five lines telling you whether billing is actually working:
 | Line | What it means | If it is red |
 |---|---|---|
 | **Renewal queue** | WordPress's background task system is running | Renewals are not happening. On a quiet site, ask your host to set up a real server cron. |
-| **Unresolved charges** | A charge whose outcome nobody ever learned | That subscription has **stopped billing** on purpose, because charging again might charge twice. Open it and check your payment provider. |
+| **Unresolved charges** | A charge whose outcome nobody learned within 24 hours | That subscription has **stopped billing** on purpose, because charging again might charge twice. Check the payment at your provider, then record it under **Renewals needing attention** (below the status lines). |
 | **Payments awaiting confirmation** | Renewals submitted to a payment provider that confirms days later (Direct Debit, bank payments) | One has waited more than 10 days. Check that the provider's webhook reaches your site, and look the payment up in its dashboard. |
 | **Double-charge protection** | The database safeguard is in place | Deactivate and reactivate Submex. |
 | **Renewal tax** | No subscription renews with tax added twice | See below. |
@@ -463,10 +463,10 @@ These renew against the payment method that the store's **existing** plugin save
 checkout. Keep that plugin installed and configured for the first payment, and make sure it
 saves the card. Submex only handles the renewals.
 
-**If a Xendit renewal's answer never arrives** — a timeout, a dropped connection — Submex asks
-Xendit again for the same charge, which cannot bill the customer twice. It can only do that for
-24 hours. After that it stops and marks the charge as unresolved, so you can check your Xendit
-dashboard and settle it by hand, rather than risk charging again.
+**If a Xendit renewal's answer never arrives** — a timeout, a dropped connection — Submex does
+not send the charge again by itself, because Xendit cannot be asked whether it went through.
+After 24 hours it appears under **Renewals needing attention**: check your Xendit dashboard,
+then record whether it was paid.
 
 ### Razorpay (Pro)
 
@@ -743,7 +743,11 @@ first, however many subscriptions the store has.
 
 **A subscription stopped billing and nothing explains it.** Check **Unresolved charges** in
 that same panel. If a charge's outcome was never learned, Submex stops rather than risk
-charging twice. Look the payment up at your provider, then act on the subscription.
+charging twice. Look the payment up at your provider, then use **Renewals needing attention**
+just below: **It was paid** records the payment without charging again; **It wasn't paid**
+asks the provider once more on the next run and then charges again. Many providers forget a
+request after a day or so, so if the payment did go through, that can charge the customer
+twice: check carefully before choosing it.
 
 **A renewal has been "awaiting confirmation" for days.** Direct Debit and UPI Autopay
 renewals take days, but after 10 the **Payments awaiting confirmation** line turns red. The
