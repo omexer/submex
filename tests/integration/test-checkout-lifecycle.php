@@ -119,6 +119,28 @@ $order->save();
 $order->update_status( 'on-hold', 'Awaiting a transfer of nothing.' );
 $check( 'starts with nothing to pay', Subscription_Status::Trialling === wc_get_order( $s->get_id() )->get_status_enum() && 1 === $started, wc_get_order( $s->get_id() )->get_status() );
 
+echo "\n4b. A first order retried with another payment method\n";
+[ $order, $s ] = $checkout( $trial );
+$order->set_payment_method( 'first_try' );
+$order->save();
+$s->set_payment_method( 'first_try' );
+$s->set_payment_method_title( 'First try' );
+$s->save();
+$at_start = '';
+$seen     = static function ( $subscription ) use ( &$at_start ) {
+	$at_start = $subscription->get_payment_method();
+};
+add_action( 'submex_subscription_activated', $seen, 5 );
+$order = wc_get_order( $order->get_id() );
+$order->set_payment_method( 'paid_with' );
+$order->set_payment_method_title( 'Paid with' );
+$order->save();
+$order->payment_complete( 'retried' );
+remove_action( 'submex_subscription_activated', $seen, 5 );
+$s = wc_get_order( $s->get_id() );
+$check( 'the subscription renews with the method that paid', 'paid_with' === $s->get_payment_method() && 'Paid with' === $s->get_payment_method_title(), array( $s->get_payment_method(), $s->get_payment_method_title() ) );
+$check( 'already when it starts, so the payment method is stored for that method', 'paid_with' === $at_start, $at_start );
+
 remove_action( 'submex_subscription_activated', $count );
 remove_filter( 'wp_mail', $spy );
 
