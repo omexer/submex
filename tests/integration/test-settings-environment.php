@@ -273,7 +273,25 @@ $check( 'everything checkable done, but steps only the provider can confirm rema
 $no_manual = $field;
 $no_manual['steps'] = array_values( array_filter( $field['steps'], static fn( $s ) => ! empty( $s['filled'] ) || isset( $s['done'] ) ) );
 $check( 'with every step checkable and done, it says it is set up', str_contains( Setup_Card::markup( $no_manual, array( $p . 'live' => 'yes', $p . 'live_id' => 'a', $p . 'live_secret' => 'b', $p . 'on' => 'yes' ) ), 'Testpay is set up' ) );
-$check( 'and the screen\'s HTML filter keeps all of it', wp_kses( $raw, Allowed_Html::form() ) === $raw );
+// Compared as elements, attributes and text: WordPress 7.2's filter rewrites what it keeps (attribute order, entities).
+$shape = static function ( string $html ): array {
+	$doc = new DOMDocument();
+	libxml_use_internal_errors( true );
+	$doc->loadHTML( '<?xml encoding="utf-8"?><div>' . $html . '</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD );
+	libxml_clear_errors();
+	$out = array();
+	foreach ( ( new DOMXPath( $doc ) )->query( '//*' ) as $el ) {
+		$attrs = array();
+		foreach ( $el->attributes as $a ) {
+			$attrs[ $a->name ] = $a->value;
+		}
+		ksort( $attrs );
+		$out[] = array( $el->nodeName, $attrs );
+	}
+	$out[] = trim( (string) preg_replace( '/\s+/', ' ', $doc->textContent ) );
+	return $out;
+};
+$check( 'and the screen\'s HTML filter keeps all of it', $shape( wp_kses( $raw, Allowed_Html::form() ) ) === $shape( $raw ) );
 
 echo "\n5. Stripe and PayPal\n";
 $fields_of = static fn( string $section ): array => array_column( array_filter( $screen->settings_for( $section ), static fn( $f ) => ! empty( $f['id'] ) ), null, 'id' );
