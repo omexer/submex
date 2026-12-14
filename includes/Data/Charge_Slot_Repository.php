@@ -98,22 +98,32 @@ class Charge_Slot_Repository {
 			return null;
 		}
 
-		$wpdb->update(
-			$this->table(),
-			array( 'state' => self::STATE_CHARGING ),
-			array(
-				'subscription_id' => $subscription_id,
-				'period_index'    => $period_index,
-			),
-			array( '%s' ),
-			array( '%d', '%d' )
-		);
+		if ( ! $this->start_charging( (int) $slot->id, self::STATE_FAILED ) ) {
+			return null;
+		}
 
 		return $this->find( $subscription_id, $period_index );
 	}
 
 	public function mark_charging( int $slot_id ): void {
 		$this->set_state( $slot_id, self::STATE_CHARGING );
+	}
+
+	/**
+	 * Move a slot to charging only if it is still in $from. Exactly one caller wins, so two
+	 * workers holding the same slot cannot both send it to the gateway.
+	 */
+	public function start_charging( int $slot_id, string $from = self::STATE_CLAIMED ): bool {
+		global $wpdb;
+
+		return 1 === (int) $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->prefix}submex_charge_slot SET state = %s WHERE id = %d AND state = %s",
+				self::STATE_CHARGING,
+				$slot_id,
+				$from
+			)
+		);
 	}
 
 	public function mark_pending( int $slot_id ): void {
@@ -203,6 +213,25 @@ class Charge_Slot_Repository {
 		);
 	}
 
+	/**
+	 * Abandon a slot only while it has not been sent: claimed or failed, never one another
+	 * worker is charging. Pass STATE_CHARGING only once the gateway has said it has no record.
+	 */
+	public function abandon_unsent( int $slot_id, string $also = '' ): bool {
+		global $wpdb;
+
+		return 1 <= (int) $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->prefix}submex_charge_slot SET state = %s WHERE id = %d AND state IN ( %s, %s, %s )",
+				self::STATE_ABANDONED,
+				$slot_id,
+				self::STATE_CLAIMED,
+				self::STATE_FAILED,
+				'' !== $also ? $also : self::STATE_CLAIMED
+			)
+		);
+	}
+
 	public function mark_abandoned( int $slot_id ): void {
 		$this->set_state( $slot_id, self::STATE_ABANDONED );
 	}
@@ -250,6 +279,42 @@ class Charge_Slot_Repository {
 				self::STATE_CHARGING,
 				self::STATE_PENDING,
 				self::STATE_FAILED
+			)
+		) ?: null;
+	}
+
+	/**
+	 * Whether a lower, live slot starts on exactly the same date: the same period claimed
+	 * again by a worker that read the due date before the winner moved it on. A worker only
+	 * gets a higher index after the lower one was written, so it always sees it. A date with
+	 * no due date behind it (charged "now") differs per worker, so that case rests on the Lock.
+	 */
+	public function superseded( object $slot ): bool {
+		return $this->claimed_from( (int) $slot->subscription_id, (string) $slot->covers_from_gmt, (int) $slot->period_index );
+	}
+
+	/**
+	 * Whether a live slot below $below_index already starts on $covers_from_gmt.
+	 */
+	public function claimed_from( int $subscription_id, string $covers_from_gmt, int $below_index = PHP_INT_MAX ): bool {
+		return null !== $this->claimed_slot( $subscription_id, $covers_from_gmt, $below_index );
+	}
+
+	/**
+	 * The live slot below $below_index that starts on $covers_from_gmt, if any.
+	 */
+	public function claimed_slot( int $subscription_id, string $covers_from_gmt, int $below_index = PHP_INT_MAX ): ?object {
+		global $wpdb;
+
+		return $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$wpdb->prefix}submex_charge_slot
+				 WHERE subscription_id = %d AND period_index < %d AND state <> %s AND covers_from_gmt = %s
+				 ORDER BY period_index DESC LIMIT 1",
+				$subscription_id,
+				$below_index,
+				self::STATE_ABANDONED,
+				$covers_from_gmt
 			)
 		) ?: null;
 	}
