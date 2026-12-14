@@ -149,6 +149,32 @@ class Renewal_Processor {
 		$covers_from = $due_at ?? new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) );
 		$covers_to   = $this->covers_to( $schedule, $covers_from );
 
+		// This due date is already claimed: another run billed it after this one loaded the
+		// subscription, or it was paid and the schedule never moved on. Stop before leaving a
+		// slot or order behind; charge() re-checks after the claim, which is the check a racing
+		// worker cannot slip past.
+		$claimed = $this->slots->claimed_slot( $subscription_id, $covers_from->format( 'Y-m-d H:i:s' ) );
+		if ( $claimed ) {
+			if ( Charge_Slot_Repository::STATE_PAID !== $claimed->state ) {
+				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Renewal skipped: the period starting %s is already claimed by another run.', $covers_from->format( 'Y-m-d H:i:s' ) ) );
+				return;
+			}
+
+			// An older paid period than the one the subscription has reached: a date set back by
+			// hand. Moving on from it would set the period count back, and instalment and cap
+			// rules count payments from it, so leave it for the merchant to correct.
+			if ( (int) $claimed->period_index < (int) $subscription->get_period_index() ) {
+				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Renewal skipped: the next payment date is the start of period %d, which is paid but not the latest (%d). Set the next payment date after the latest paid period.', $claimed->period_index, $subscription->get_period_index() ) );
+				return;
+			}
+
+			// Paid, so move on from it exactly as the charge would have. The same values whoever
+			// does it, so a racing worker that already advanced is not undone.
+			$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Period %d starting %s is already paid; moving the next payment on instead of charging it again.', $claimed->period_index, $claimed->covers_from_gmt ) );
+			$this->advance( $subscription, $claimed );
+			return;
+		}
+
 		// 2c. Claim the slot. Losing this insert means another worker already has it.
 		$slot = $this->slots->claim_next( $subscription_id, $covers_from, $covers_from, $covers_to );
 		if ( ! $slot ) {
@@ -200,11 +226,23 @@ class Renewal_Processor {
 				return;
 			}
 
+			// No record, so it never landed; but a duplicate of a period already paid is not
+			// sent again (only the stale-read race could have left one charging).
+			if ( $this->slots->superseded( $slot ) ) {
+				$this->refuse_superseded( $subscription, $order, $slot, Charge_Slot_Repository::STATE_CHARGING );
+				return;
+			}
+
 			// No record at the gateway, so the charge never landed. Same slot, same key.
 			$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Gateway has no record of period %d; retrying the same slot.', $slot->period_index ) );
 		}
 
 		if ( Charge_Slot_Repository::STATE_FAILED === $slot->state ) {
+			if ( $this->slots->superseded( $slot ) ) {
+				$this->refuse_superseded( $subscription, $order, $slot );
+				return;
+			}
+
 			$slot = $this->slots->begin_retry( $subscription_id, (int) $slot->period_index );
 
 			// No longer failed since it was read, so something else has settled it.
@@ -528,13 +566,25 @@ class Renewal_Processor {
 	}
 
 	private function charge( Subscription $subscription, $gateway, \WC_Order $order, object $slot ): void {
+		// Not yet sent, and a lower slot already claimed this due date: a stale read, never a new charge.
+		if ( Charge_Slot_Repository::STATE_CLAIMED === $slot->state && $this->slots->superseded( $slot ) ) {
+			$this->refuse_superseded( $subscription, $order, $slot );
+			return;
+		}
+
 		// Gateway-managed plans bill themselves; we wait for the webhook.
 		if ( Gateway_Model::GatewayManaged === $gateway->model() ) {
 			$this->activity->log( $subscription->get_id(), Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Awaiting %s webhook for period %d.', $gateway->id(), $slot->period_index ) );
 			return;
 		}
 
-		$this->slots->mark_charging( (int) $slot->id );
+		// A claimed slot goes to charging once; losing that means another worker is sending it.
+		// A retried slot is already charging (begin_retry won it, or the gateway had no record).
+		if ( Charge_Slot_Repository::STATE_CLAIMED === $slot->state && ! $this->slots->start_charging( (int) $slot->id ) ) {
+			$this->activity->log( $subscription->get_id(), Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Renewal skipped: period %d is already being charged.', $slot->period_index ) );
+			return;
+		}
+
 		$key = $this->slots->idempotency_key( $this->slots->find( $subscription->get_id(), (int) $slot->period_index ) ?? $slot );
 
 		do_action( 'submex_before_renewal_charge', $subscription, $order );
@@ -542,6 +592,21 @@ class Renewal_Processor {
 		$result = $gateway->charge_renewal( $subscription, $order, $key );
 
 		$this->apply( $subscription, $order, $slot, $result );
+	}
+
+	private function refuse_superseded( Subscription $subscription, \WC_Order $order, object $slot, string $from = '' ): void {
+		if ( ! $this->slots->abandon_unsent( (int) $slot->id, $from ) ) {
+			return;
+		}
+
+		$order->update_status( 'cancelled', __( 'Not charged: this billing period was already claimed.', 'submex' ) );
+
+		$this->activity->log(
+			$subscription->get_id(),
+			Activity_Repository::TYPE_CHARGE_ATTEMPT,
+			sprintf( 'Renewal refused: period %d starts %s, the same date as an earlier period, so it was not charged.', $slot->period_index, $slot->covers_from_gmt ),
+			array( 'period_index' => (int) $slot->period_index )
+		);
 	}
 
 	private function apply( Subscription $subscription, \WC_Order $order, object $slot, $result ): void {

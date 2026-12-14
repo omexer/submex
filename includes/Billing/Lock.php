@@ -9,8 +9,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * A short-lived, non-reentrant lock around one subscription's renewal, held in a wp_options row.
  *
- * The lock is an optimisation, not the safety guarantee. The charge-slot unique key is
- * what actually prevents a double charge; this just stops wasted work.
+ * This lock is the first line keeping a renewal to one charge per period. The charge-slot
+ * unique key only stops two workers taking the same index; claim_next() hands a worker that
+ * read a stale due date the next index instead. Renewal_Processor refuses a slot whose due
+ * date a lower slot already claimed, but a charge with no due date ("now") and a slot left
+ * charging are only kept to one send by this lock (tools/concurrency-test.php races it).
+ * Hold it from loading the subscription until the slot is settled.
  */
 // Our own row, and a cached read of it is exactly the stale answer a lock must not give.
 // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
