@@ -12,6 +12,7 @@ use Submex\Billing\Renewal_Processor;
 use Submex\Billing\Renewal_Scheduler;
 use Submex\Billing\Line_Tax_Class_Restore;
 use Submex\Billing\Renewal_Tax_Repair;
+use Submex\Billing\Unresolved_Charges;
 use Submex\Data\Activity_Repository;
 use Submex\Data\Charge_Slot_Repository;
 use Submex\Data\Cleanup;
@@ -144,6 +145,9 @@ final class Plugin {
 			$this->services['lock']
 		);
 		$this->services['processor']->register();
+
+		$this->services['unresolved_charges'] = new Unresolved_Charges( $this->services['charge_slots'], $this->services['processor'] );
+		$this->services['unresolved_charges']->register();
 
 		$this->services['stats'] = new Stats();
 		$this->services['stats']->register();

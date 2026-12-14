@@ -31,7 +31,8 @@ final class Charge_Result {
 		public readonly ?string $reference = null,
 		public readonly ?string $code = null,
 		public readonly ?string $message = null,
-		public readonly ?string $action_url = null
+		public readonly ?string $action_url = null,
+		private readonly bool $safe_to_resend = false
 	) {}
 
 	public static function success( ?string $reference = null ): self {
@@ -75,6 +76,20 @@ final class Charge_Result {
 		return new self( Charge_Outcome::GatewayError, null, null, $message );
 	}
 
+	/**
+	 * Unknown, but the gateway keeps this key's result: sending the identical request again
+	 * under the same key returns the original answer, or makes the charge only if the first
+	 * request never reached it.
+	 *
+	 * Submex re-sends only for the live slot. A superseded slot, or a subscription ending,
+	 * holds it like any unknown outcome, since a re-send there could make a charge that must
+	 * not happen. Everything else treats it as error(). Gateways can test for this method to
+	 * know whether the free plugin supports it.
+	 */
+	public static function resend_safe( string $message ): self {
+		return new self( Charge_Outcome::GatewayError, null, null, $message, null, true );
+	}
+
 	public function is_success(): bool {
 		return Charge_Outcome::Success === $this->outcome;
 	}
@@ -100,6 +115,10 @@ final class Charge_Result {
 	 */
 	public function is_transient(): bool {
 		return Charge_Outcome::GatewayError === $this->outcome;
+	}
+
+	public function is_resend_safe(): bool {
+		return $this->safe_to_resend;
 	}
 
 	public function should_enter_dunning(): bool {

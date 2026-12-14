@@ -4,6 +4,7 @@ namespace Submex\Admin;
 
 use Submex\Billing\Renewal_Scheduler;
 use Submex\Billing\Renewal_Tax_Repair;
+use Submex\Billing\Unresolved_Charges;
 use Submex\Data\Charge_Slot_Repository;
 use Submex\Data\Migrator;
 use Submex\Emails\Notification_Settings;
@@ -30,6 +31,7 @@ class Settings extends \WC_Settings_Page {
 
 		add_action( 'woocommerce_admin_field_submex_status', array( $this, 'render_status' ) );
 		add_action( 'woocommerce_admin_field_submex_tax_repair', array( $this, 'render_tax_repair' ) );
+		add_action( 'woocommerce_admin_field_submex_unresolved_charges', array( $this, 'render_unresolved_charges' ) );
 	}
 
 	public function get_sections(): array {
@@ -57,6 +59,7 @@ class Settings extends \WC_Settings_Page {
 				'id'    => 'submex_health_title',
 			),
 			array( 'type' => 'submex_status' ),
+			array( 'type' => 'submex_unresolved_charges' ),
 			array( 'type' => 'submex_tax_repair' ),
 			array(
 				'type' => 'sectionend',
@@ -492,6 +495,14 @@ class Settings extends \WC_Settings_Page {
 		echo '</div></div>';
 	}
 
+	public function render_unresolved_charges(): void {
+		$charges = \Submex\Plugin::instance()->get( 'unresolved_charges' );
+
+		if ( $charges instanceof Unresolved_Charges ) {
+			$charges->render_list();
+		}
+	}
+
 	public function render_tax_repair(): void {
 		$repair = \Submex\Plugin::instance()->get( 'tax_repair' );
 		$ids    = $repair instanceof Renewal_Tax_Repair ? $repair->affected_ids() : array();
@@ -574,9 +585,9 @@ class Settings extends \WC_Settings_Page {
 		$migrator  = new Migrator();
 		$slots     = \Submex\Plugin::instance()->get( 'charge_slots' );
 
-		// An hour, not the repository's 15 minutes: a charge still being retried is not
-		// stuck, and a warning that clears itself teaches merchants to ignore it.
-		$stuck = $slots instanceof Charge_Slot_Repository ? $slots->stuck_charging( 60 ) : array();
+		// The same charges the Renewals needing attention list offers to settle.
+		$unresolved = \Submex\Plugin::instance()->get( 'unresolved_charges' );
+		$stuck      = $unresolved instanceof Unresolved_Charges ? $unresolved->slots() : array();
 
 		// Direct Debit takes days, not this long.
 		$stale = $slots instanceof Charge_Slot_Repository ? $slots->stale_pending( 10 ) : array();
@@ -598,13 +609,14 @@ class Settings extends \WC_Settings_Page {
 				'bad'   => sprintf(
 					/* translators: %d: number of subscriptions */
 					_n(
-						'%d subscription has a charge whose outcome is still unknown and is not billing. Open it and check the gateway.',
-						'%d subscriptions have a charge whose outcome is still unknown and are not billing. Open them and check the gateway.',
+						'%d subscription has a charge whose outcome is still unknown and is not billing. Check the payment at the gateway, then record it under Renewals needing attention.',
+						'%d subscriptions have a charge whose outcome is still unknown and are not billing. Check the payments at the gateway, then record them under Renewals needing attention.',
 						count( $stuck ),
 						'submex'
 					),
 					count( $stuck )
 				),
+				'items' => array_map( array( Unresolved_Charges::class, 'item' ), $stuck ),
 			),
 			array(
 				'label' => __( 'Payments awaiting confirmation', 'submex' ),

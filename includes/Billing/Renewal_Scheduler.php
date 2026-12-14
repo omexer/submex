@@ -203,6 +203,14 @@ class Renewal_Scheduler {
 		$this->schedule_at( $subscription_id, time() + ( ( 2 ** $attempt ) * MINUTE_IN_SECONDS ) );
 	}
 
+	/**
+	 * Start the unknown-outcome retry count afresh, once a person has settled that outcome.
+	 */
+	public function forget_unknown_retries( Subscription $subscription ): void {
+		$subscription->delete_meta_data( self::META_UNKNOWN_RETRY );
+		$subscription->save();
+	}
+
 	public function schedule_at( int $subscription_id, int $timestamp ): void {
 		if ( ! function_exists( 'as_schedule_single_action' ) ) {
 			return;

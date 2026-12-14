@@ -126,6 +126,54 @@ class Charge_Slot_Repository {
 		);
 	}
 
+	/**
+	 * Record when this slot's current key first went to the gateway. Written before the call, so a
+	 * slot charging with no send time may have been sent before this was recorded, or cut off after
+	 * start_charging(): either way its outcome is unknown, never "no record". Re-sends keep the first
+	 * time, so a charge re-sent every hour still ages into Renewals needing attention; a decline
+	 * clears it, since the next attempt has a new key.
+	 */
+	public function mark_sent( int $slot_id ): void {
+		global $wpdb;
+
+		$wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->prefix}submex_charge_slot SET sent_gmt = COALESCE( sent_gmt, %s ) WHERE id = %d",
+				gmdate( 'Y-m-d H:i:s' ),
+				$slot_id
+			)
+		);
+	}
+
+	public static function was_sent( object $slot ): bool {
+		return ! empty( $slot->sent_gmt );
+	}
+
+	/**
+	 * When the slot was last sent; slots from before that was recorded fall back to when they were claimed.
+	 */
+	public static function sent_since( object $slot ): string {
+		return (string) ( $slot->sent_gmt ?? '' ) ?: (string) $slot->created_gmt;
+	}
+
+	/**
+	 * A person confirmed a charge of unknown outcome never landed. Failed without bumping
+	 * attempt_group, so the next attempt re-sends under the same key: if they were wrong,
+	 * the gateway answers with the original charge rather than making a second one.
+	 */
+	public function release_charging( int $slot_id ): bool {
+		global $wpdb;
+
+		return 1 === (int) $wpdb->query(
+			$wpdb->prepare(
+				"UPDATE {$wpdb->prefix}submex_charge_slot SET state = %s WHERE id = %d AND state = %s",
+				self::STATE_FAILED,
+				$slot_id,
+				self::STATE_CHARGING
+			)
+		);
+	}
+
 	public function mark_pending( int $slot_id ): void {
 		global $wpdb;
 
@@ -153,8 +201,9 @@ class Charge_Slot_Repository {
 
 		return 1 === (int) $wpdb->query(
 			$wpdb->prepare(
-				"UPDATE {$wpdb->prefix}submex_charge_slot SET state = %s, attempt_group = attempt_group + %d WHERE id = %d AND state = %s",
+				"UPDATE {$wpdb->prefix}submex_charge_slot SET state = %s, attempt_group = attempt_group + %d, sent_gmt = IF( %d, NULL, sent_gmt ) WHERE id = %d AND state = %s",
 				$state,
+				self::STATE_FAILED === $state ? 1 : 0,
 				self::STATE_FAILED === $state ? 1 : 0,
 				$slot_id,
 				self::STATE_PENDING
@@ -206,7 +255,7 @@ class Charge_Slot_Repository {
 
 		$wpdb->query(
 			$wpdb->prepare(
-				"UPDATE {$wpdb->prefix}submex_charge_slot SET state = %s, attempt_group = attempt_group + 1 WHERE id = %d",
+				"UPDATE {$wpdb->prefix}submex_charge_slot SET state = %s, attempt_group = attempt_group + 1, sent_gmt = NULL WHERE id = %d",
 				self::STATE_FAILED,
 				$slot_id
 			)
@@ -333,8 +382,8 @@ class Charge_Slot_Repository {
 	}
 
 	/**
-	 * Slots stuck mid-charge past the lock TTL. Unknown, not failed — reconcile against
-	 * the gateway before doing anything else.
+	 * Slots stuck mid-charge since they were last sent, oldest first. Unknown, not failed —
+	 * reconcile against the gateway before doing anything else.
 	 *
 	 * @return object[]
 	 */
@@ -345,7 +394,7 @@ class Charge_Slot_Repository {
 
 		return $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT * FROM {$wpdb->prefix}submex_charge_slot WHERE state = %s AND created_gmt < %s",
+				"SELECT * FROM {$wpdb->prefix}submex_charge_slot WHERE state = %s AND COALESCE( sent_gmt, created_gmt ) < %s ORDER BY COALESCE( sent_gmt, created_gmt ) ASC",
 				self::STATE_CHARGING,
 				$cutoff
 			)

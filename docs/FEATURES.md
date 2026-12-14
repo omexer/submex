@@ -25,7 +25,8 @@ Verification key:
 | Integer-minor-unit money with deterministic remainder split | Run | `300.01 / 3 = 100.01 + 100.00 + 100.00` |
 | Charge-slot ledger, one charge per period | Run | `UNIQUE(subscription_id, period_index)` is the guard, not the lock |
 | Idempotency key per attempt, rotating only on a definitive decline | Run | A timeout keeps its key |
-| Reconciliation of unknown outcomes | Mocked | Every gateway implements it; no real timeout has ever occurred |
+| Reconciliation of unknown outcomes | Mocked | Every gateway implements it; no real timeout has ever occurred. `Charge_Result::resend_safe()` re-sends only the live slot; a charging slot with no recorded send time (`sent_gmt`) is never treated as "no record". `test-renewal-unresolved-charge` |
+| **Renewals needing attention** | Run (suite) | Charges unknown for 24 hours: notice, list under Health, confirmed "It was paid" / "It wasn't paid" (nonce, capability, logged). Not driven through a browser. `test-renewal-unresolved-charge` |
 | Renewal pipeline | Run | Nothing contacts a gateway before the slot is claimed |
 | Retry and scheduling via Action Scheduler | Wired | Never observed firing unattended |
 | Next renewal queued as soon as one is charged | Run (suite) | Before 0.18.7 every renewal waited for the hourly sweep. A gateway that keeps timing out is retried at 2, 4, 8, 16 and 32 minutes, then left to the sweep |
@@ -106,7 +107,7 @@ Verification key:
 | Add-ons screen | Run (suite) | `tests/integration/test-addons.php` (without Pro: locked card, enabling refused), Pro's PHPUnit `Addon_Test` / `Addon_Off_Test` (with Pro), Jest `src/addons`; not yet clicked through on a real site |
 | Help screen with a system report | Run | Proven to exclude Stripe, PayPal and licence credentials |
 | Self-test renewal (creates, renews, deletes) | Run | |
-| Health panel: queue, unresolved charges, payments awaiting confirmation, ledger index, renewal tax | Run | Unresolved flips on after an hour; "Payments awaiting confirmation" after 10 days pending; "Renewal tax" lists affected subscriptions with a Repair action (Settings → General → Health) |
+| Health panel: queue, unresolved charges, payments awaiting confirmation, ledger index, renewal tax | Run | Unresolved flips on after 24 hours since the last send (filter `submex_unresolved_charge_hours`) and lists each charge; "Payments awaiting confirmation" after 10 days pending; "Renewal tax" lists affected subscriptions with a Repair action (Settings → General → Health) |
 | Renewal tax Repair action | Run (suite) | Nonce'd, capability-checked, idempotent; adds a note that the customer may be owed a refund. Lists only live subscriptions created before the fix, in tax-inclusive stores, with no tax lines, not repriced by Pro |
 | Nine transactional emails (six customer, three merchant) | Run | Merchant mail goes to the merchant, not the customer. "Subscription started" may send twice |
 | Privacy exporter and eraser | Wired | Refuses to erase an active subscription |
@@ -168,7 +169,7 @@ Verification key:
 | **Paddle Billing** | Mocked | Gateway-managed, merchant of record; non-shipping carts only; no cycle cap, so not offered for instalments |
 | **SSLCommerz** (pay link) | Mocked | No off-session charging; each renewal is on hold until its link is paid; unpaid links are not chased |
 | **Razorpay renewals** | Mocked | Rebuilt in 0.31.0: Submex's own UPI Autopay checkout registers the mandate (the Razorpay plugin never did, so earlier renewals always declined). Renewals are pending until the debit lands (~36h). Card mandates not built |
-| **Xendit renewals** | Mocked | Refuses to replay past the 24h key window; reconciliation finds the renewal order from its attempt record |
+| **Xendit renewals** | Mocked | Reconcile never replays the charge; an attempt with no answer is unknown and waits under Renewals needing attention |
 | **Subscription limits** (one active / one ever / N per customer) | Run | Guests refused, not waved through |
 | **Payment cap** (end after N charges) | Run | |
 | **Gateway restriction** for subscription purchases | Run | Through Woo's own filter, never the renewal registry |

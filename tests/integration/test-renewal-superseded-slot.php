@@ -69,7 +69,9 @@ $make = function ( string $next_payment ) use ( $product, &$made ): Subscription
 // A slot in a given state, as earlier runs would have left it.
 $slot = function ( int $id, int $index, DateTimeImmutable $from, string $state ) use ( $slots, $wpdb ): object {
 	$row = $slots->claim( $id, $index, $from, $from, $from->modify( '+1 month' ) );
-	$wpdb->update( $wpdb->prefix . 'submex_charge_slot', array( 'state' => $state ), array( 'id' => $row->id ) );
+	// A slot left charging was sent by that run, so it has a send time; one without is never "no record".
+	$data = Charge_Slot_Repository::STATE_CHARGING === $state ? array( 'state' => $state, 'sent_gmt' => gmdate( 'Y-m-d H:i:s', time() - HOUR_IN_SECONDS ) ) : array( 'state' => $state );
+	$wpdb->update( $wpdb->prefix . 'submex_charge_slot', $data, array( 'id' => $row->id ) );
 	return $slots->find( $id, $index );
 };
 
