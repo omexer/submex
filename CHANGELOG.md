@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* **Fixed: integrations took access back as soon as a cancellation was scheduled.** A subscription moving to Cancelling lost its courses, groups, lists, tags and licence keys at once, though it was paid until the end of the period. `Integrations::on_status_changed()` now grants on `submex-cancelling` when it comes from Active or Trialling, `on_cancelled()` ignores the `submex_subscription_cancelled` that announces a scheduled cancellation, and `Integrations::grants_access()` is true for a cancelling subscription until its next payment date, so another subscription ending does not take what it still holds. Cancelling from On hold gives nothing back. Test: `test-fluentcrm`.
+
 ## 1.4.1
 
 * **Fixed: a retried first order kept the first payment method on its subscription.** `Subscription_Factory::activate_for_order()` now copies the paid parent order's payment method and title onto the subscription before `submex_subscription_activated` fires, so a gateway capturing its mandate on that hook (Pro's Adyen, for example) finds the subscription on its own method. Subscriptions already activated with the wrong method are not changed.
