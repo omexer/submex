@@ -22,8 +22,9 @@ configured does nothing, silently and on purpose. It is not a bug that installin
 did not suddenly enrol anybody.
 
 **Access follows the subscription's status, not the order.** It is granted while the
-subscription is Active or Trialling, and taken back on every other status — cancelled,
-expired, and also **on hold after a failed payment**. A renewal that succeeds changes nothing,
+subscription is Active or Trialling, kept while a cancelled one is **Cancelling** (until the paid
+period ends) and during a failed payment's grace period, and taken back on every other status —
+cancelled, expired, and also **on hold after a failed payment** with no grace left. A renewal that succeeds changes nothing,
 because nothing was lost.
 
 **On a variable product, configure the parent.** Variations use the parent product's
@@ -70,10 +71,11 @@ install button.
 **Configure:** the courses on the subscription product.
 
 **Active subscription** → enrolment is set.
-**Subscription ends** → enrolment is removed.
+**Subscription ends** → enrolment is closed, not deleted, so progress is there if they come back.
+A course behind a LearnPress order is the customer's own and is left alone.
 
-> The LearnPress and Tutor LMS enrolment calls are written against those plugins' documented
-> APIs but have never been run against a live install. Check the first enrolment by hand.
+> Both run against the real plugins: LearnPress 4.5.1 and Tutor LMS 4.2.4
+> (`submex-pro/tests/integration/test-learnpress.php`, `test-tutor-lms.php`; CI uses stand-ins).
 
 ---
 
@@ -237,7 +239,8 @@ never runs twice for the same event.
 **Configure:** nothing on the product. The licence keys the original order generated are
 found automatically.
 
-**Active subscription** → the keys are activated, and their expiry is set to the
+**Active subscription** → the keys are marked Delivered (never License Manager's Active, which is
+the stock "Sell from stock" sells from), and their expiry is set to the
 subscription's next payment date.
 **Renewal succeeds** → the expiry is pushed forward to the new next payment date.
 **Cancelled, expired, or a failed payment** → the keys are deactivated.
@@ -286,5 +289,4 @@ Be clear about this before you rely on any of it.
 | WhatsApp | Meta's API faked; never sent through a real account. |
 | **What *is* proven, thoroughly** | That an integration with its plugin absent registers no hooks, writes no data and takes no action — verified by diffing every hook in WordPress across a registration, then firing every lifecycle event and all 64 status-change pairs. This is the case that happens on most stores. |
 | `WOO_SL_functions::update_licence_status` | A guess. See the warning above. |
-| LearnPress and Tutor LMS enrolment | Written to the documented API, never run live. |
 | MailPoet confirmation emails | May fire on subscribe; unverified. |

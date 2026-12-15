@@ -182,13 +182,13 @@ Verification key:
 | **PayPal withheld** for terms PayPal's plan cannot honour | Wired | Which products qualify is run; the checkout filter itself has not been driven through a cart |
 | **Live QR status page** | Run | Unguessable token; enumeration proven to fail |
 | **QR encoder** (ours, versions 1-10) | Run | Proven by decoding what it draws |
-| LearnDash, TutorLMS, LearnPress | Wired | Host plugins not installed. Variable products read the parent's settings since 0.39.0 |
+| LearnDash, TutorLMS, LearnPress | Run (suite, stand-ins for LearnPress and Tutor LMS) | Also run against LearnPress 4.5.1, Tutor LMS 4.2.4 and, by hand, LearnDash 5.3.3. Variable products read the parent's settings since 0.39.0 |
 | BuddyBoss / BuddyPress groups and member type | Run | Run against BuddyPress 14.5.2 during development; the CI suite uses a stand-in where BuddyPress is not active. BuddyBoss Platform read from source only. Removes only what Submex added |
 | AutomateWoo triggers, data type, actions | Mocked | Against a stand-in built from AutomateWoo 6.9.0's GPL source. Verify against a licensed copy before release |
 | AffiliateWP recurring referrals | Mocked | Against a stand-in built from AffiliateWP's documented behaviour. Verify against a licensed copy before release |
 | MailPoet, FluentCRM | Wired | Host plugins not installed |
 | WP Fusion, AutomatorWP | Mocked | Proven inert without the host; active path against fakes |
-| License Manager for WooCommerce | Mocked | Same |
+| License Manager for WooCommerce | Run (suite, stand-in) | Also run against License Manager 3.0.20, including Sell from stock |
 | WP Software License | Mocked | `update_licence_status` is a **guess**; guarded, needs a real install |
 
 ---

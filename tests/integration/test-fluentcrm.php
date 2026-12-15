@@ -204,6 +204,33 @@ $h                        = $move( $make( $user_h, $email_h, $product->get_id() 
 $h                        = $move( $h, Subscription_Status::OnHold );
 $check( 'a hold with no grace period takes the tags and list', array() === $holds( $email_h, 'tags' ) && array() === $holds( $email_h, 'lists' ), $fcrm['contacts'][ $email_h ] ?? null );
 
+echo "\n5b. Cancelling at the end of the period\n";
+$dated                    = static function ( Subscription $s, int $days ): Subscription {
+	$s->set_next_payment( gmdate( 'Y-m-d H:i:s', time() + $days * DAY_IN_SECONDS ) );
+	$s->save();
+	return $s;
+};
+list( $user_c, $email_c ) = $someone();
+$has_c                    = static fn(): bool => array( 5, 7 ) === array_values( array_intersect( array( 5, 7 ), $holds( $email_c, 'tags' ) ) ) && array( 20 ) === $holds( $email_c, 'lists' );
+$c                        = $dated( $move( $make( $user_c, $email_c, $product->get_id() ), Subscription_Status::Active ), 10 );
+$c                        = $move( $c, Subscription_Status::PendingCancel );
+$check( 'what is paid for is kept', $has_c(), $fcrm['contacts'][ $email_c ] ?? null );
+do_action( 'submex_subscription_cancelled', $c, 'customer' );
+$check( 'also once the cancellation is announced', $has_c(), $fcrm['contacts'][ $email_c ] ?? null );
+$check( 'and counts as access', Integrations::grants_access( $c ) );
+
+$c2 = $dated( $move( $make( $user_c, $email_c, $product->get_id() ), Subscription_Status::Active ), 10 );
+$c2 = $move( $c2, Subscription_Status::Cancelled );
+$check( 'another subscription ending does not take what the cancelling one still holds', $has_c(), $fcrm['contacts'][ $email_c ] ?? null );
+
+$c = $move( $c, Subscription_Status::Cancelled );
+$check( 'when the period is over it all goes', array() === $holds( $email_c, 'tags' ) && array() === $holds( $email_c, 'lists' ), $fcrm['contacts'][ $email_c ] );
+
+$c = $dated( $move( $make( $user_c, $email_c, $product->get_id() ), Subscription_Status::Active ), -1 );
+$c = $move( $c, Subscription_Status::OnHold );
+$c = $move( $c, Subscription_Status::PendingCancel );
+$check( 'cancelling an unpaid subscription gives nothing back', array() === $holds( $email_c, 'tags' ) && ! Integrations::grants_access( $c ), $fcrm['contacts'][ $email_c ] );
+
 echo "\n6. Two subscriptions\n";
 list( $user2, $email2 ) = $someone();
 $one                    = $move( $make( $user2, $email2, $product->get_id() ), Subscription_Status::Active );

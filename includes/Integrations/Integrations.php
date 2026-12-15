@@ -14,9 +14,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Routes subscription state to the integrations whose plugin is active.
  *
  * The lifecycle rule lives here once rather than in every integration: access is granted
- * while a subscription is Active or Trialling and withdrawn on every other state, so a
- * failed payment stops the course and the newsletter the same way a cancellation does, once
- * its grace period is over.
+ * while a subscription is Active or Trialling, kept while a cancelled one runs out the period
+ * already paid for, and withdrawn on every other state, so a failed payment stops the course
+ * and the newsletter the same way a cancellation does, once its grace period is over.
  */
 class Integrations {
 
@@ -105,10 +105,21 @@ class Integrations {
 			return;
 		}
 
-		$this->apply( $subscription, Subscription_Status::Active === $status || Subscription_Status::Trialling === $status );
+		// Cancelling keeps what the customer had. Granted rather than skipped, for integrations that
+		// follow the status itself, but only to one that had it: a hold gets nothing back by cancelling.
+		$kept = Subscription_Status::PendingCancel === $status
+			&& in_array( $from, array( Subscription_Status::Active->value, Subscription_Status::Trialling->value ), true )
+			&& self::grants_access( $subscription );
+
+		$this->apply( $subscription, $kept || Subscription_Status::Active === $status || Subscription_Status::Trialling === $status );
 	}
 
 	public function on_cancelled( Subscription $subscription ): void {
+		// Also announced for a cancellation at the end of the period, which on_status_changed() has handled.
+		if ( Subscription_Status::PendingCancel === $subscription->get_status_enum() ) {
+			return;
+		}
+
 		$this->apply( $subscription, false );
 	}
 
@@ -188,10 +199,17 @@ class Integrations {
 	}
 
 	/**
-	 * Active or trialling, or on hold for a failed renewal that is still in its grace period.
+	 * Active or trialling, cancelling with paid time left, or on hold for a failed renewal that is
+	 * still in its grace period.
 	 */
 	public static function grants_access( Subscription $subscription ): bool {
 		$status = $subscription->get_status_enum();
+
+		if ( Subscription_Status::PendingCancel === $status ) {
+			$ends = (string) $subscription->get_next_payment();
+
+			return '' !== $ends && time() < strtotime( $ends . ' UTC' );
+		}
 
 		return Subscription_Status::Active === $status || Subscription_Status::Trialling === $status || $subscription->in_grace();
 	}
