@@ -77,6 +77,7 @@ use Submex\Frontend\Downloadable_Access;
 use Submex\Frontend\MyAccount\Account_Endpoint;
 use Submex\Frontend\MyAccount\Assets as Account_Assets;
 use Submex\Frontend\MyAccount\Cancel_Flow;
+use Submex\Frontend\MyAccount\WooPayments_Guard;
 
 /**
  * Service registration. Deliberately a plain registry rather than a DI container —
@@ -203,6 +204,8 @@ final class Plugin {
 
 		$this->services['account'] = new Account_Endpoint( $this->services['activity'], $this->services['cancel_flow'] );
 		$this->services['account']->register();
+
+		( new WooPayments_Guard() )->register();
 
 		$this->services['account_assets'] = new Account_Assets();
 		$this->services['account_assets']->register();
