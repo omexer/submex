@@ -305,6 +305,9 @@ Visit the support forum on WordPress.org or the plugin documentation. Replace th
 * Fixed: when a customer's first payment failed and they paid the same order with another payment method, the subscription kept the first method, so its renewals went to the wrong gateway and the card was not saved. The subscription now renews with the method that paid.
 * Renewals needing attention: a renewal charge with no answer from its payment provider for more than 24 hours is listed under Settings → General → Health, where you can record whether it was paid after checking with the provider.
 * Fixed: a renewal whose outcome was unknown could be sent again or given up on while it might already have been paid. It now waits for you under Renewals needing attention.
+* Fixed: scheduling a cancellation took away courses, groups, lists, tags and licence keys at once. Customers now keep them until the period they paid for ends.
+* Fixed: the Subscriptions tab and pages were missing from My Account while WooPayments was active.
+* Extra protection against charging a customer twice for the same renewal date.
 
 = 1.4.0 =
 * Fixed: a subscription bought at a reduced or zero tax rate renewed at the Standard rate. New subscriptions and renewals now keep the product's tax class, and existing subscriptions that can still renew are corrected once in the background, with a note in each subscription's activity log showing the amount before and after. Customers who already renewed at the Standard rate may be owed the difference.
@@ -390,6 +393,9 @@ Visit the support forum on WordPress.org or the plugin documentation. Replace th
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.4.1 =
+Customers who schedule a cancellation keep their access until the paid period ends, and renewals with an unknown outcome now wait for you under Settings → General → Health.
 
 = 1.4.0 =
 Reduced-rate subscriptions now renew at their correct tax rate; existing ones are corrected in the background. If you use Submex Pro, update it as well.
