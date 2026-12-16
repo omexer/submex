@@ -37,8 +37,10 @@ function endDatePayload( value, saved ) {
 function Fact( { label, children } ) {
 	return (
 		<div className="sb-flex sb-justify-between sb-gap-4 sb-border-b sb-border-border sb-py-2.5 last:sb-border-0">
-			<span className="sb-text-muted-foreground">{ label }</span>
-			<span className="sb-text-right">{ children }</span>
+			<span className="sb-text-xs sb-font-medium sb-leading-5 sb-text-muted-foreground">
+				{ label }
+			</span>
+			<span className="sb-text-right sb-font-medium">{ children }</span>
 		</div>
 	);
 }
@@ -280,8 +282,8 @@ export function Detail( { id, onBack, onFail } ) {
 				<div
 					className={ `sb-mb-4 sb-rounded-lg sb-border sb-p-3 sb-text-sm ${
 						notice.ok
-							? 'sb-border-success sb-text-success'
-							: 'sb-border-destructive sb-text-destructive'
+							? 'sb-border-[#d1eae4] sb-bg-[#e8f5f1] sb-text-success'
+							: 'sb-border-[#f8d6ce] sb-bg-[#fcebe6] sb-text-destructive'
 					}` }
 					role="status"
 				>
@@ -291,7 +293,7 @@ export function Detail( { id, onBack, onFail } ) {
 
 			{ data.payment_pending ? (
 				<div
-					className="sb-mb-4 sb-rounded-lg sb-border sb-p-3 sb-text-sm"
+					className="sb-mb-4 sb-rounded-lg sb-border sb-border-[#fde8cd] sb-bg-[#fef4e6] sb-p-3 sb-text-sm"
 					role="status"
 				>
 					<strong>{ __( 'Payment processing', 'submex' ) }</strong>{ ' ' }

@@ -2,7 +2,7 @@ import { cva } from 'class-variance-authority';
 import { cn } from '../../lib/utils';
 
 const badgeVariants = cva(
-	'sb-inline-flex sb-items-center sb-gap-1.5 sb-whitespace-nowrap sb-rounded-full sb-border sb-px-2.5 sb-py-0.5 sb-text-xs sb-font-medium sb-transition-colors before:sb-h-1.5 before:sb-w-1.5 before:sb-rounded-full before:sb-bg-current before:sb-content-[""]',
+	'sb-inline-flex sb-items-center sb-gap-1.5 sb-whitespace-nowrap sb-rounded-md sb-border sb-px-2 sb-py-[3px] sb-text-xs sb-font-medium sb-leading-[13px] sb-transition-colors before:sb-h-1.5 before:sb-w-1.5 before:sb-rounded-full before:sb-bg-current before:sb-content-[""]',
 	{
 		// Tinted, not solid: a column of saturated pills shouts louder than the data it labels.
 		variants: {
@@ -10,11 +10,11 @@ const badgeVariants = cva(
 				default:
 					'sb-border-transparent sb-bg-primary/10 sb-text-primary',
 				secondary:
-					'sb-border-transparent sb-bg-muted sb-text-muted-foreground',
+					'sb-border-transparent sb-bg-[#eaecf0] sb-text-foreground',
 				success:
-					'sb-border-transparent sb-bg-success/10 sb-text-success',
+					'sb-border-transparent sb-bg-[#d1eae4] sb-text-success',
 				destructive:
-					'sb-border-transparent sb-bg-destructive/10 sb-text-destructive',
+					'sb-border-transparent sb-bg-[#f8d6ce] sb-text-[#9b2406]',
 				outline: 'sb-text-foreground',
 			},
 		},

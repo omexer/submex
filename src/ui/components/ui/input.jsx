@@ -7,7 +7,7 @@ export const Input = forwardRef(
 			ref={ ref }
 			type={ type }
 			className={ cn(
-				'sb-h-9 sb-w-full sb-rounded-md sb-border sb-border-input sb-bg-background sb-px-3 sb-py-1 sb-text-sm sb-shadow-sm sb-transition-colors placeholder:sb-text-muted-foreground focus-visible:sb-outline-none focus-visible:sb-ring-2 focus-visible:sb-ring-ring disabled:sb-cursor-not-allowed disabled:sb-opacity-50',
+				'sb-h-9 sb-w-full sb-rounded-lg sb-border sb-border-input sb-bg-background sb-px-3 sb-py-1 sb-text-sm sb-transition-colors placeholder:sb-text-muted-foreground focus-visible:sb-outline-none focus-visible:sb-border-primary disabled:sb-cursor-not-allowed disabled:sb-opacity-50',
 				className
 			) }
 			{ ...props }
@@ -21,7 +21,7 @@ export const Select = forwardRef(
 		<select
 			ref={ ref }
 			className={ cn(
-				'sb-h-9 sb-rounded-md sb-border sb-border-input sb-bg-background sb-px-3 sb-text-sm sb-shadow-sm focus-visible:sb-outline-none focus-visible:sb-ring-2 focus-visible:sb-ring-ring disabled:sb-opacity-50',
+				'sb-h-9 sb-rounded-lg sb-border sb-border-input sb-bg-background sb-px-3 sb-text-sm focus-visible:sb-outline-none focus-visible:sb-border-primary disabled:sb-opacity-50',
 				className
 			) }
 			{ ...props }

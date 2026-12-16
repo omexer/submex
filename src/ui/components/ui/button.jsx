@@ -10,18 +10,18 @@ import { cn } from '../../lib/utils';
  * pseudo-class variants carry two-class specificity and win.
  */
 const buttonVariants = cva(
-	'sb-inline-flex sb-items-center sb-justify-center sb-gap-2 sb-whitespace-nowrap sb-rounded-md sb-text-sm sb-font-medium sb-transition-colors focus-visible:sb-outline-none focus-visible:sb-ring-2 focus-visible:sb-ring-ring focus-visible:sb-ring-offset-2 disabled:sb-pointer-events-none disabled:sb-opacity-50',
+	'sb-inline-flex sb-items-center sb-justify-center sb-gap-2 sb-whitespace-nowrap sb-rounded-lg sb-text-sm sb-font-medium sb-transition-colors focus-visible:sb-outline-none focus-visible:sb-ring-2 focus-visible:sb-ring-ring focus-visible:sb-ring-offset-2 disabled:sb-pointer-events-none disabled:sb-opacity-50',
 	{
 		variants: {
 			variant: {
 				default:
-					'sb-bg-primary sb-text-primary-foreground hover:sb-bg-primary/90 hover:sb-text-primary-foreground focus:sb-text-primary-foreground active:sb-text-primary-foreground',
+					'sb-bg-primary sb-text-primary-foreground hover:sb-bg-[#1c2732] hover:sb-text-primary-foreground focus:sb-text-primary-foreground active:sb-text-primary-foreground',
 				secondary:
 					'sb-bg-secondary sb-text-secondary-foreground hover:sb-bg-secondary/80 hover:sb-text-secondary-foreground focus:sb-text-secondary-foreground active:sb-text-secondary-foreground',
 				outline:
-					'sb-border sb-border-input sb-bg-background hover:sb-bg-accent hover:sb-text-accent-foreground focus:sb-text-foreground active:sb-text-accent-foreground',
+					'sb-border sb-border-input sb-bg-background sb-text-foreground hover:sb-bg-accent hover:sb-text-accent-foreground focus:sb-text-foreground active:sb-text-accent-foreground',
 				destructive:
-					'sb-border sb-border-destructive/30 sb-bg-background sb-text-destructive hover:sb-bg-destructive/10 hover:sb-text-destructive focus:sb-text-destructive active:sb-text-destructive',
+					'sb-border sb-border-transparent sb-bg-[#fcebe6] sb-text-destructive hover:sb-bg-[#f8d6ce] hover:sb-text-destructive focus:sb-text-destructive active:sb-text-destructive',
 				ghost: 'hover:sb-bg-accent hover:sb-text-accent-foreground focus:sb-text-foreground active:sb-text-accent-foreground',
 				link: 'sb-text-primary sb-underline-offset-4 hover:sb-underline hover:sb-text-primary focus:sb-text-primary active:sb-text-primary',
 			},

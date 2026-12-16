@@ -5,7 +5,7 @@ export const Card = forwardRef( ( { className, ...props }, ref ) => (
 	<div
 		ref={ ref }
 		className={ cn(
-			'sb-rounded-lg sb-border sb-border-border sb-bg-card sb-text-card-foreground sb-shadow-sm',
+			'sb-rounded-lg sb-border sb-border-transparent sb-bg-card sb-text-card-foreground',
 			className
 		) }
 		{ ...props }
@@ -17,7 +17,7 @@ export const CardHeader = forwardRef( ( { className, ...props }, ref ) => (
 	<div
 		ref={ ref }
 		className={ cn(
-			'sb-flex sb-flex-col sb-space-y-1.5 sb-p-5 sb-pb-3',
+			'sb-flex sb-flex-col sb-space-y-1.5 sb-border-b sb-border-border sb-p-5',
 			className
 		) }
 		{ ...props }
@@ -30,7 +30,7 @@ export const CardTitle = forwardRef( ( { className, ...props }, ref ) => (
 	<h3
 		ref={ ref }
 		className={ cn(
-			'sb-text-sm sb-font-medium sb-text-muted-foreground',
+			'sb-text-sm sb-font-medium sb-text-foreground',
 			className
 		) }
 		{ ...props }
@@ -39,11 +39,7 @@ export const CardTitle = forwardRef( ( { className, ...props }, ref ) => (
 CardTitle.displayName = 'CardTitle';
 
 export const CardContent = forwardRef( ( { className, ...props }, ref ) => (
-	<div
-		ref={ ref }
-		className={ cn( 'sb-p-5 sb-pt-0', className ) }
-		{ ...props }
-	/>
+	<div ref={ ref } className={ cn( 'sb-p-5', className ) } { ...props } />
 ) );
 CardContent.displayName = 'CardContent';
 
