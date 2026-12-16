@@ -190,7 +190,7 @@ $by_title = array_column( (array) ( $data['integrations'] ?? array() ), null, 't
 
 $check( 'integrations answer an administrator', 200 === $response->get_status(), $response->get_status() );
 $check( '  a live one says so, with where it is set up', true === ( $by_title['Zz Shell Active']['active'] ?? null ) && 'https://example.test/configure' === $by_title['Zz Shell Active']['configure_url'] && 'Open it' === $by_title['Zz Shell Active']['configure_label'] && 'Zz Harness' === $by_title['Zz Shell Active']['category'], $by_title['Zz Shell Active'] ?? null );
-$check( '  one with no category is filed under Other, and with no plugin named needs itself, as the page says', 'Other' === ( $by_title['Zz Shell Sold']['category'] ?? '' ) && 'Zz Shell Sold' === ( $by_title['Zz Shell Sold']['requires'] ?? '' ) );
+$check( '  one with no category is filed under Others, and with no plugin named needs itself, as the page says', 'Others' === ( $by_title['Zz Shell Sold']['category'] ?? '' ) && 'Zz Shell Sold' === ( $by_title['Zz Shell Sold']['requires'] ?? '' ) );
 $check( '  one sold elsewhere links out, with nothing to install', '' === ( $by_title['Zz Shell Sold']['install'] ?? null ) && 'https://example.test/buy' === $by_title['Zz Shell Sold']['get_url'] );
 $check( '  one on WordPress.org can be installed by someone allowed to', 'zz-shell-harness' === ( $by_title['Zz Shell Hosted']['install'] ?? '' ) );
 $check(

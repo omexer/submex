@@ -29,13 +29,14 @@ function TileIcon( { title, icon } ) {
 
 	return (
 		<span
-			className="sb-grid sb-h-10 sb-w-10 sb-shrink-0 sb-place-items-center sb-overflow-hidden sb-rounded-md sb-bg-accent sb-font-semibold sb-text-primary"
+			className="sb-grid sb-h-10 sb-w-10 sb-shrink-0 sb-place-items-center sb-overflow-hidden sb-rounded-[22%] sb-bg-[var(--submex-accent-soft,#eaecf0)] sb-font-semibold sb-text-primary"
 			aria-hidden="true"
 		>
 			{ icon && ! broken ? (
 				<img
 					src={ icon }
 					alt=""
+					className="sb-h-full sb-w-full sb-object-contain"
 					width="40"
 					height="40"
 					loading="lazy"
@@ -186,8 +187,35 @@ function Tile( { item, installer, onInstalled } ) {
 	);
 }
 
+function Filter( { categories, current, onSelect } ) {
+	return (
+		<div
+			role="group"
+			aria-label={ __( 'Filter integrations', 'submex' ) }
+			className="sb-mb-6 sb-flex sb-w-fit sb-max-w-full sb-flex-wrap sb-gap-1 sb-rounded-lg sb-bg-card sb-p-1"
+		>
+			{ [ '', ...categories ].map( ( category ) => (
+				<button
+					key={ category }
+					type="button"
+					aria-pressed={ category === current }
+					className={ `sb-h-6 sb-cursor-pointer sb-rounded-md sb-border-0 sb-px-3 sb-text-xs sb-font-medium sb-capitalize sb-leading-none sb-transition-colors focus-visible:sb-outline-none focus-visible:sb-ring-2 focus-visible:sb-ring-ring ${
+						category === current
+							? 'sb-bg-primary sb-text-primary-foreground'
+							: 'sb-bg-transparent sb-text-muted-foreground hover:sb-text-foreground'
+					}` }
+					onClick={ () => onSelect( category ) }
+				>
+					{ category || __( 'All', 'submex' ) }
+				</button>
+			) ) }
+		</div>
+	);
+}
+
 export function Integrations( { onFail } ) {
 	const [ data, setData ] = useState( null );
+	const [ filter, setFilter ] = useState( '' );
 
 	const load = useCallback(
 		() => apiFetch( { path: '/submex/v1/integrations' } ).then( setData ),
@@ -234,24 +262,52 @@ export function Integrations( { onFail } ) {
 		);
 	}
 
+	const names = ( items ) => [
+		...new Set( items.map( ( item ) => item.category ) ),
+	];
+	// Groups with their own heading come first, as on the page; the merged ones follow A to Z.
+	const categories = [
+		...new Set( [
+			...names(
+				data.integrations.filter(
+					( item ) => item.group === item.category
+				)
+			),
+			...names( data.integrations ).sort( ( a, b ) =>
+				a.localeCompare( b )
+			),
+		] ),
+	];
+	const current = categories.includes( filter ) ? filter : '';
 	const groups = new Map();
 
 	data.integrations.forEach( ( item ) => {
-		groups.set( item.category, [
-			...( groups.get( item.category ) || [] ),
-			item,
-		] );
+		if ( current && item.category !== current ) {
+			return;
+		}
+
+		const heading = current || item.group;
+
+		groups.set( heading, [ ...( groups.get( heading ) || [] ), item ] );
 	} );
 
 	return (
 		<div>
 			<Heading />
-			{ [ ...groups ].map( ( [ category, items ] ) => (
-				<section key={ category } className="sb-mb-8">
-					<h2 className="sb-mb-3 sb-text-base sb-font-semibold">
-						{ category }
+			{ categories.length > 1 ? (
+				<Filter
+					categories={ categories }
+					current={ current }
+					onSelect={ setFilter }
+				/>
+			) : null }
+			{ [ ...groups ].map( ( [ heading, items ] ) => (
+				<section key={ heading } className="sb-mb-8">
+					<h2 className="sb-text-base sb-font-semibold">
+						{ heading }
 					</h2>
-					<div className="sb-grid sb-gap-4 sb-grid-cols-[repeat(auto-fill,minmax(260px,1fr))]">
+					{ /* The gap is the grid's: .submex-ui resets heading margins. */ }
+					<div className="sb-mt-[10px] sb-grid sb-gap-4 sb-grid-cols-[repeat(auto-fill,minmax(260px,1fr))]">
 						{ items.map( ( item ) => (
 							<Tile
 								key={ item.title }

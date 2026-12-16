@@ -42,19 +42,19 @@ class Integrations_Controller {
 		$items       = array();
 
 		foreach ( $this->page->integrations() as $integration ) {
-			$active   = ! empty( $integration['active'] );
-			$slug     = sanitize_key( (string) ( $integration['slug'] ?? '' ) );
-			$title    = (string) ( $integration['title'] ?? '' );
-			$category = (string) ( $integration['category'] ?? '' );
-			$offer    = Integrations_Page::offer( array( 'slug' => $slug ) + $integration );
-			$missing  = Integration_Installer::STATE_MISSING === Integration_Installer::state( $slug );
+			$active  = ! empty( $integration['active'] );
+			$slug    = sanitize_key( (string) ( $integration['slug'] ?? '' ) );
+			$title   = (string) ( $integration['title'] ?? '' );
+			$offer   = Integrations_Page::offer( array( 'slug' => $slug ) + $integration );
+			$missing = Integration_Installer::STATE_MISSING === Integration_Installer::state( $slug );
 
 			$items[] = array(
 				'title'           => $title,
 				'requires'        => (string) ( $integration['requires'] ?? $title ),
 				'description'     => (string) ( $integration['description'] ?? '' ),
 				'hint'            => (string) ( $integration['hint'] ?? '' ),
-				'category'        => '' !== $category ? $category : __( 'Other', 'submex' ),
+				'category'        => (string) $integration['category'],
+				'group'           => (string) $integration['group'],
 				'icon'            => esc_url_raw( (string) ( $integration['icon'] ?? '' ) ),
 				'active'          => $active,
 				'configure_url'   => esc_url_raw( (string) ( $integration['configure_url'] ?? '' ) ),

@@ -17,6 +17,9 @@ class Integrations_Page {
 
 	public const SLUG = Menu::SLUG . '-integrations';
 
+	/** Groups ordered below this keep their own heading; the rest are merged into Others. */
+	private const OTHERS_ORDER = 10;
+
 	public const STATE_INSTALL = 'install';
 
 	public const STATE_ACTIVATE = 'activate';
@@ -39,10 +42,12 @@ class Integrations_Page {
 	/**
 	 * Each entry is title, the plugin it needs, whether that plugin is here, and where it is set up.
 	 *
-	 * A tile's optional `category_order` puts its group before others (lower first, default
-	 * 10); groups of equal order are alphabetical, and tiles within a group by title.
+	 * A tile with a `category` and a `category_order` below 10 keeps its own group (lower
+	 * first, then alphabetical), as the payment gateways do. Every other tile goes into one
+	 * last group, Others; its category is still what the filter menu offers. Tiles within a
+	 * group are by title.
 	 *
-	 * @return array<int, array{title: string, requires: string, active: bool, url: string, configure_url?: string, configure_label?: string, hint?: string, category_order?: int}>
+	 * @return array<int, array{title: string, requires: string, active: bool, url: string, category: string, group: string, configure_url?: string, configure_label?: string, hint?: string, category_order?: int}>
 	 */
 	public function integrations(): array {
 		/**
@@ -52,12 +57,21 @@ class Integrations_Page {
 		 */
 		$integrations = (array) apply_filters( 'submex_admin_integrations', array() );
 
-		$order = static fn( array $tile ): int => (int) ( $tile['category_order'] ?? 10 );
+		foreach ( $integrations as &$tile ) {
+			$category = (string) ( $tile['category'] ?? '' );
+			$order    = (int) ( $tile['category_order'] ?? self::OTHERS_ORDER );
+			$own      = '' !== $category && $order < self::OTHERS_ORDER;
+
+			$tile['category']       = '' !== $category ? $category : __( 'Others', 'submex' );
+			$tile['group']          = $own ? $category : __( 'Others', 'submex' );
+			$tile['category_order'] = $own ? $order : self::OTHERS_ORDER;
+		}
+		unset( $tile );
 
 		usort(
 			$integrations,
-			static fn( array $a, array $b ): int => array( $order( $a ), strtolower( (string) ( $a['category'] ?? '' ) ), strtolower( (string) ( $a['title'] ?? '' ) ) )
-				<=> array( $order( $b ), strtolower( (string) ( $b['category'] ?? '' ) ), strtolower( (string) ( $b['title'] ?? '' ) ) )
+			static fn( array $a, array $b ): int => array( (int) $a['category_order'], strtolower( $a['group'] ), strtolower( (string) ( $a['title'] ?? '' ) ) )
+				<=> array( (int) $b['category_order'], strtolower( $b['group'] ), strtolower( (string) ( $b['title'] ?? '' ) ) )
 		);
 
 		return $integrations;
@@ -95,9 +109,7 @@ class Integrations_Page {
 		$groups = array();
 
 		foreach ( $integrations as $integration ) {
-			$category              = (string) ( $integration['category'] ?? '' );
-			$category              = '' !== $category ? $category : __( 'Other', 'submex' );
-			$groups[ $category ][] = $integration;
+			$groups[ $integration['group'] ][] = $integration;
 		}
 
 		foreach ( $groups as $category => $items ) {
@@ -162,7 +174,7 @@ class Integrations_Page {
 	}
 
 	/**
-	 * The plugin's WordPress.org icon when it has one, otherwise its initial: a broken
+	 * The integration's logo when it has one, otherwise its initial: a broken
 	 * image in a grid of logos looks like the integration itself is broken.
 	 *
 	 * @param array<string, mixed> $integration

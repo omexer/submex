@@ -117,8 +117,10 @@ $items = $rest();
 $check( 'the app is told to activate', true === $items['Zz Harness Inactive']['activate'] && 'sb-harness-plugin' === $items['Zz Harness Inactive']['install'] && '' === $items['Zz Harness Inactive']['get_url'], $items['Zz Harness Inactive'] );
 $check( 'and to install what is missing', false === $items['Zz Harness Missing']['activate'] && 'sb-harness-not-here' === $items['Zz Harness Missing']['install'], $items['Zz Harness Missing'] );
 
-$order = array_values( array_unique( array_column( ( new \Submex\Admin\Integrations_Page() )->integrations(), 'category' ) ) );
+$order = array_values( array_unique( array_column( ( new \Submex\Admin\Integrations_Page() )->integrations(), 'group' ) ) );
 $check( 'a group with a lower category_order comes first', 'Zz First' === ( $order[0] ?? '' ), $order );
+$check( 'everything but the groups placed first is merged into one last group, Others', array( 'Zz First', 'Payment Gateways', 'Others' ) === $order, $order );
+$check( 'and a merged card keeps its category for the filter menu', 'Zz Harness' === $items['Zz Harness Missing']['category'] && 'Others' === $items['Zz Harness Missing']['group'], $items['Zz Harness Missing'] );
 
 activate_plugin( $file );
 $items = $rest();
@@ -129,6 +131,14 @@ remove_filter( 'submex_admin_integrations', $states, 99 );
 wp_delete_file( WP_PLUGIN_DIR . '/' . $file );
 rmdir( $folder );
 wp_clean_plugins_cache( false );
+$missing = array();
+foreach ( array_filter( ( new \Submex\Admin\Integrations_Page() )->integrations(), static fn( array $tile ): bool => in_array( $tile['title'], array( 'Stripe', 'PayPal', 'FluentCRM' ), true ) ) as $card ) {
+	$path = str_replace( SUBMEX_URL, SUBMEX_PATH, (string) $card['icon'] );
+	if ( ! is_file( $path ) ) {
+		$missing[ $card['key'] ] = $card['icon'];
+	}
+}
+$check( 'Submex\'s own cards have a logo that ships with the plugin', ! $missing, $missing );
 wp_set_current_user( 0 );
 
 submex_test_done( $fail );

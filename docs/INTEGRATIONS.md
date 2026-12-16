@@ -4,7 +4,7 @@ An integration hands a subscription to the plugin that grants what the customer 
 for — a course, a mailing list, a licence key — and takes it back when they stop paying.
 
 FluentCRM is part of Submex itself; the other twelve are **Submex Pro**. Find them under **Submex → Integrations**: a card for each,
-grouped by what it connects to, saying what it does, which plugin it needs, whether that
+payment gateways first and everything else under Others (the filter menu narrows them by kind), saying what it does, which plugin it needs, whether that
 plugin is active right now, and — for plugins on WordPress.org — an Install button, or Activate now when the plugin is installed but switched off.
 
 For *which* integration a given business needs — and the two builds that need four at once —
