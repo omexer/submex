@@ -431,7 +431,9 @@
  * The frame every Submex screen sits in.
  * ------------------------------------------------------------------------ */
 
-body.submex-admin #wpwrap { background: #f3f5fa; }
+/* When PHP notices print above the page, wp-admin's menu pinning places a tall menu too low by their
+   height, and the overhang stretches the document into an empty strip under the footer. */
+body.submex-admin #wpwrap { overflow-y: clip; background: #f3f5fa; }
 body.submex-admin #wpcontent { padding-left: 0; }
 
 .submex-shell__bar {
@@ -507,8 +509,8 @@ body.submex-admin #wpcontent { padding-left: 0; }
 .submex-tile { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid transparent; border-radius: var(--submex-radius); background: #fff; transition: border-color .15s, box-shadow .15s; }
 .submex-tile:hover { border-color: var(--submex-line-strong); }
 .submex-tile__top { display: flex; align-items: center; gap: 12px; }
-.submex-tile__icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 8px; background: var(--submex-accent-soft); color: var(--submex-accent); font-size: 15px; font-weight: 700; }
-.submex-tile__icon img { width: 100%; height: 100%; object-fit: cover; }
+.submex-tile__icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 22%; background: var(--submex-accent-soft); color: var(--submex-accent); font-size: 15px; font-weight: 700; }
+.submex-tile__icon img { width: 100%; height: 100%; object-fit: contain; }
 .submex-tile__title { margin: 0; font-size: 14px; font-weight: 600; color: var(--submex-ink); }
 .submex-tile__meta { margin: 2px 0 0; font-size: 12px; color: var(--submex-ink-soft); }
 .submex-tile__body { flex: 1; margin: 0; font-size: 13px; line-height: 1.55; color: var(--submex-ink-soft); }

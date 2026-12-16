@@ -88,10 +88,10 @@ final class Own_Gateways {
 				'category_order' => self::CATEGORY_ORDER,
 				'description'    => sprintf(
 					/* translators: %s: Stripe or PayPal */
-					__( 'Built into Submex: customers pay with %s at checkout, and Submex renews their subscriptions.', 'submex' ),
+					__( 'Sell subscriptions with %s at checkout.', 'submex' ),
 					$gateway['title']
 				),
-				'icon'           => '',
+				'icon'           => SUBMEX_URL . 'assets/images/integrations/' . $section . '.svg',
 				'configure_url'  => Settings_Page::section_url( $section ),
 			);
 		}

@@ -14,6 +14,7 @@ const item = ( overrides = {} ) => ( {
 	description: 'Enrol members in a course.',
 	hint: '',
 	category: 'Courses',
+	group: 'Others',
 	icon: '',
 	active: false,
 	configure_url: '',
@@ -52,7 +53,7 @@ describe( 'the integrations screen', () => {
 		window.fetch = jest.fn();
 	} );
 
-	it( 'groups the integrations under their category, with where each is set up', async () => {
+	it( 'merges the integrations under their group, with where each is set up', async () => {
 		apiFetch.mockResolvedValue( {
 			integrations: [
 				item( {
@@ -75,7 +76,7 @@ describe( 'the integrations screen', () => {
 		const headings = [
 			...container.querySelectorAll( 'section > h2' ),
 		].map( ( node ) => node.textContent );
-		expect( headings ).toEqual( [ 'Courses', 'Email' ] );
+		expect( headings ).toEqual( [ 'Others' ] );
 		expect( container.textContent ).toContain( 'Needs LearnDash LMS' );
 		expect( container.textContent ).toContain( 'Connected' );
 
@@ -94,6 +95,56 @@ describe( 'the integrations screen', () => {
 		);
 		expect( getIt.getAttribute( 'target' ) ).toBe( '_blank' );
 		expect( button( 'Install' ) ).toBeUndefined();
+	} );
+
+	it( 'shows one category when its filter is picked, and all of them again', async () => {
+		apiFetch.mockResolvedValue( {
+			integrations: [
+				item( {
+					title: 'Stripe',
+					requires: 'Submex',
+					category: 'Payment Gateways',
+					group: 'Payment Gateways',
+				} ),
+				item( { title: 'AutomateWoo', category: 'Email' } ),
+				item(),
+				item( {
+					title: 'MailPoet',
+					requires: 'MailPoet',
+					category: 'Email',
+				} ),
+			],
+			installer: null,
+		} );
+
+		await render();
+
+		const headings = () =>
+			[ ...container.querySelectorAll( 'section > h2' ) ].map(
+				( node ) => node.textContent
+			);
+
+		expect( button( 'All' ).getAttribute( 'aria-pressed' ) ).toBe( 'true' );
+		expect( headings() ).toEqual( [ 'Payment Gateways', 'Others' ] );
+		expect(
+			[ ...container.querySelectorAll( '[role="group"] button' ) ].map(
+				( node ) => node.textContent
+			)
+		).toEqual( [ 'All', 'Payment Gateways', 'Courses', 'Email' ] );
+
+		await act( async () => button( 'Email' ).click() );
+		expect( headings() ).toEqual( [ 'Email' ] );
+		expect(
+			[ ...container.querySelectorAll( 'h3' ) ].map(
+				( node ) => node.textContent
+			)
+		).toEqual( [ 'AutomateWoo', 'MailPoet' ] );
+		expect( button( 'Email' ).getAttribute( 'aria-pressed' ) ).toBe(
+			'true'
+		);
+
+		await act( async () => button( 'All' ).click() );
+		expect( headings() ).toEqual( [ 'Payment Gateways', 'Others' ] );
 	} );
 
 	it( 'says there is nothing to connect rather than drawing an empty grid', async () => {

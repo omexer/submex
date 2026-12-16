@@ -64,8 +64,8 @@ class FluentCRM implements Integration {
 			'url'         => '',
 			'active'      => $integration->is_available(),
 			'category'    => __( 'Email and CRM', 'submex' ),
-			'description' => __( 'Gives the contact your chosen lists and tags while the subscription is live.', 'submex' ),
-			'icon'        => '',
+			'description' => __( 'Adds your lists and tags to the contact while the subscription is active.', 'submex' ),
+			'icon'        => SUBMEX_URL . 'assets/images/integrations/fluentcrm.svg',
 			'hint'        => __( 'Set per product in the subscription product\'s settings.', 'submex' ),
 		);
 
