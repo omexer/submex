@@ -4,7 +4,7 @@ Tags: woocommerce, subscriptions, recurring payments, billing, memberships
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.4.1
+Stable tag: 1.4.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -300,6 +300,11 @@ Visit the support forum on WordPress.org or the plugin documentation. Replace th
 10. Payment gateway settings.
 
 == Changelog ==
+
+= 1.4.2 =
+* New look for the Submex admin screens: cleaner type, softer colours, clearer tables and status badges, and buttons and fields that match throughout.
+* Submex admin screens now use more of the window, so wide monitors show more of each table.
+* Fixed: dividers between table rows were missing, and sortable column headings did not line up with their columns.
 
 = 1.4.1 =
 * Fixed: when a customer's first payment failed and they paid the same order with another payment method, the subscription kept the first method, so its renewals went to the wrong gateway and the card was not saved. The subscription now renews with the method that paid.

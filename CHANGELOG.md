@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.2
+
+* **New look for the admin screens.** Slate text, a navy primary colour, cards without outlines or shadows, a tinted table header and squarer status badges, set in the shared `--submex-*` and `--sb-*` tokens and the `window.submex.ui` components, so Pro's screens change with it. Light theme only. No markup, hook or export changes.
+* **Inter in the admin.** `Admin\Assets` loads the Inter file WooCommerce ships. Nothing is bundled or fetched remotely, and the system font is used when the file is missing.
+* **Wider screens.** Content is up to 1350px wide (1600px from 1920px), with a full-width header bar.
+* **Fixed: table row dividers were missing, and sortable headings sat off their columns.**
+
 ## 1.4.1
 
 * **Fixed: a retried first order kept the first payment method on its subscription.** `Subscription_Factory::activate_for_order()` now copies the paid parent order's payment method and title onto the subscription before `submex_subscription_activated` fires, so a gateway capturing its mandate on that hook (Pro's Adyen, for example) finds the subscription on its own method. Subscriptions already activated with the wrong method are not changed.
