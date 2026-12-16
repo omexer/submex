@@ -34,6 +34,15 @@ class Renewal_Processor {
 	/** On a renewal order: the key a person marked not paid, so the next run asks the gateway once before re-sending it. */
 	private const META_RELEASED_KEY = '_submex_released_key';
 
+	/** On a renewal order: the key whose wait for a pay-page payment is already logged, since the sweep asks again every hour. */
+	private const META_CLEARING_KEY = '_submex_clearing_key';
+
+	/** On a renewal order: the key whose likely second payment the merchant has been told about. */
+	private const META_SECOND_PAYMENT_KEY = '_submex_second_payment_key';
+
+	/** On a renewal order: the payment reference it already carried when its customer was asked to confirm. */
+	private const META_ACTION_REFERENCE = '_submex_action_reference';
+
 	/** How many times a released charge's lookup may fail to answer before it is sent anyway. */
 	private const RELEASED_LOOKUPS = 3;
 
@@ -223,8 +232,37 @@ class Renewal_Processor {
 			return;
 		}
 
+		// Claimed but never sent, and the customer has started paying its order meanwhile.
+		if ( Charge_Slot_Repository::STATE_CLAIMED === $slot->state && $this->is_clearing( $order ) ) {
+			$this->wait_for_clearing( $subscription, $order, $slot );
+			return;
+		}
+
 		if ( Charge_Slot_Repository::STATE_CHARGING === $slot->state ) {
 			$verdict = $gateway->reconcile( $subscription, $this->slots->idempotency_key( $slot ) );
+
+			// The customer may have come back from the pay page while the gateway was being asked.
+			$reread = wc_get_order( $order->get_id() );
+			$order  = $reread instanceof \WC_Order ? $reread : $order;
+
+			if ( $order->is_paid() ) {
+				$this->settle( $subscription, $order, $slot );
+				return;
+			}
+
+			// Only money the gateway did take is acted on while the pay-page payment clears. A refusal or
+			// "no record" would fail the order being paid or send the charge again, and recording a pending
+			// charge would replace the reference the pay-page payment's own webhook is matched by.
+			if ( $this->is_clearing( $order ) ) {
+				if ( $verdict && ( $verdict->is_success() || $verdict->is_pending() ) ) {
+					$this->warn_of_second_payment( $subscription, $order, $slot, $verdict );
+				}
+
+				if ( ! $verdict || ! $verdict->is_success() ) {
+					$this->wait_for_clearing( $subscription, $order, $slot );
+					return;
+				}
+			}
 
 			// Sent before send times were recorded, or cut off between start_charging and the send:
 			// the gateway may simply not show it, or no longer keep its key, so neither "no record"
@@ -303,6 +341,69 @@ class Renewal_Processor {
 		}
 
 		$this->charge( $subscription, $gateway, $order, $slot );
+	}
+
+	/**
+	 * Whether a payment the customer made on the renewal's pay page (a Direct Debit, a bank transfer) is still clearing.
+	 *
+	 * An order on hold with a confirmation link is only waiting for its customer, unless it has
+	 * gained a payment reference since the link was made: not every gateway removes the link.
+	 */
+	private function is_clearing( \WC_Order $order ): bool {
+		if ( ! $order->has_status( 'on-hold' ) ) {
+			return false;
+		}
+
+		$reference = (string) $order->get_transaction_id();
+
+		return '' === (string) $order->get_meta( '_submex_action_url' )
+			|| ( '' !== $reference && $reference !== (string) $order->get_meta( self::META_ACTION_REFERENCE ) );
+	}
+
+	/**
+	 * Leave the slot, the order and the subscription as they are until the pay-page payment settles.
+	 *
+	 * Paid, the order settles the slot (settle_paid_order); failed, it is no longer on hold, so the
+	 * hourly sweep's next run takes the slot up again. No retry is queued: a Direct Debit takes days,
+	 * and would use up the few retries an unknown outcome gets.
+	 */
+	private function wait_for_clearing( Subscription $subscription, \WC_Order $order, object $slot ): void {
+		$key = $this->slots->idempotency_key( $slot );
+
+		if ( $key === (string) $order->get_meta( self::META_CLEARING_KEY ) ) {
+			return;
+		}
+
+		$order->update_meta_data( self::META_CLEARING_KEY, $key );
+		$order->save_meta_data();
+
+		$this->activity->log( $subscription->get_id(), Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Period %d was not charged: the payment made on the pay page of renewal order #%s is still clearing. If that payment failed, set the order to Failed and the next run charges the renewal.', $slot->period_index, $order->get_order_number() ) );
+	}
+
+	/**
+	 * The charge thought lost was taken after all, while the customer also paid the same renewal on its pay page.
+	 */
+	private function warn_of_second_payment( Subscription $subscription, \WC_Order $order, object $slot, Charge_Result $verdict ): void {
+		$paid_by = (string) $order->get_transaction_id();
+		$key     = $this->slots->idempotency_key( $slot );
+
+		// The same payment found by both routes, or already reported.
+		if ( ( '' !== $paid_by && $paid_by === (string) $verdict->reference ) || $key === (string) $order->get_meta( self::META_SECOND_PAYMENT_KEY ) ) {
+			return;
+		}
+
+		$order->update_meta_data( self::META_SECOND_PAYMENT_KEY, $key );
+		$order->save_meta_data();
+
+		$message = sprintf(
+			/* translators: 1: payment reference of the automatic charge, 2: payment reference of the customer's own payment, or "unknown" */
+			__( 'The automatic charge for this renewal (%1$s) reached the payment provider after all, and the customer also paid on the renewal\'s pay page (payment %2$s), so they may pay twice. Check both at the payment provider, then cancel or refund one.', 'submex' ),
+			(string) $verdict->reference,
+			'' !== $paid_by ? $paid_by : __( 'unknown', 'submex' )
+		);
+
+		$order->add_order_note( $message );
+		$this->activity->log( $subscription->get_id(), Activity_Repository::TYPE_CHARGE_ATTEMPT, $message, array( 'period_index' => (int) $slot->period_index ) );
 	}
 
 	/**
@@ -797,6 +898,7 @@ class Renewal_Processor {
 			// Not a failure. No dunning, no attempt_group bump — the customer just has to confirm.
 			$order->update_status( 'on-hold', __( 'Awaiting customer authentication.', 'submex' ) );
 			$order->update_meta_data( '_submex_action_url', $result->action_url );
+			$order->update_meta_data( self::META_ACTION_REFERENCE, (string) $order->get_transaction_id() );
 			$order->save();
 
 			if ( ! $early ) {

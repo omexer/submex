@@ -178,6 +178,119 @@ $result        = ( new Stripe_Gateway( $stripe ) )->charge_renewal( $s, $order, 
 $check( 'a retry of a renewal already paid on its page takes no second payment', $result->is_success() && 'pi_paid_page' === $result->reference && array() === $stripe->sent( 'POST /v1/payment_intents' ), $result->describe() );
 $check( 'and renewals follow the card the customer paid with', 'pm_new_card' === wc_get_order( $s->get_id() )->get_meta( Stripe_Gateway::META_METHOD ) );
 
+echo "\n2b. Paid on the pay page by a bank debit that takes days\n";
+$session = static fn( string $intent, string $status = 'complete' ): array => array(
+	'GET /v1/checkout/sessions/cs_debit' => $ok( array( 'id' => 'cs_debit', 'mode' => 'payment', 'status' => $status, 'payment_status' => 'paid' === $intent ? 'paid' : 'unpaid', 'customer' => 'cus_saved', 'payment_intent' => array( 'id' => 'pi_debit_page', 'status' => 'paid' === $intent ? 'succeeded' : $intent, 'payment_method' => 'pm_debit' ) ) ),
+	'GET /v1/payment_intents/search'     => $ok( array( 'data' => array() ) ),
+	'POST /v1/payment_intents'           => $ok( array( 'id' => 'pi_second_charge', 'status' => 'succeeded' ) ),
+);
+$page_pay = static function ( array $first_answer ) use ( $subscribe, $stripe, $process, $renewal ): array {
+	$s              = $subscribe();
+	$stripe->routes = array( 'POST /v1/payment_intents' => $first_answer );
+	$s              = $process( $s );
+	$order          = $renewal( $s );
+	if ( ! $order ) {
+		submex_test_abort( 'no renewal order to pay' );
+	}
+	$order->update_meta_data( '_submex_stripe_session', 'cs_debit' );
+	$order->update_meta_data( '_submex_stripe_session_at', time() );
+	$order->save();
+	$stripe->calls = array();
+	return array( $s, $order->get_id() );
+};
+$check_session = static fn( int $id ) => ( new Stripe_Checkout_Gateway( $stripe ) )->check_session( $id );
+$returned      = static fn( int $id ) => ( new Stripe_Checkout_Gateway( $stripe ) )->complete_from_session( wc_get_order( $id ) );
+
+// The automatic charge got no answer.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $session( 'processing' );
+$returned( $id );
+$process( $s );
+$check( 'the order waits and no second charge is sent', 'on-hold' === wc_get_order( $id )->get_status() && array() === $stripe->sent( 'POST /v1/payment_intents' ), array( wc_get_order( $id )->get_status(), $stripe->calls ) );
+$stripe->routes = $session( 'requires_payment_method' );
+$check_session( $id );
+$check( 'when the bank refuses it the order fails', 'failed' === wc_get_order( $id )->get_status(), wc_get_order( $id )->get_status() );
+$process( $s );
+$check( 'and the next run charges the saved card once', 1 === count( $stripe->sent( 'POST /v1/payment_intents' ) ) && 'paid' === ( $slot( $s )->state ?? '' ), array( $stripe->calls, $slot( $s )->state ?? null ) );
+
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $session( 'processing' );
+$check_session( $id );
+$check( 'a customer who never came back is seen to have paid too', 'on-hold' === wc_get_order( $id )->get_status(), wc_get_order( $id )->get_status() );
+$stripe->routes = $session( 'paid' );
+$check_session( $id );
+$check( 'once it clears, the renewal is paid by it alone', wc_get_order( $id )->is_paid() && 'paid' === ( $slot( $s )->state ?? '' ) && array() === $stripe->sent( 'POST /v1/payment_intents' ), array( wc_get_order( $id )->get_status(), $slot( $s )->state ?? null ) );
+
+// Nothing has looked at the session yet, and a run gets there first.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $session( 'processing' );
+$process( $s );
+$check( 'a run that gets there first records the debit as pending instead of charging', 'pending' === ( $slot( $s )->state ?? '' ) && 'pi_debit_page' === wc_get_order( $id )->get_transaction_id() && array() === $stripe->sent( 'POST /v1/payment_intents' ), array( $slot( $s )->state ?? null, $stripe->calls ) );
+
+// An automatic charge is pending on the order; an older session expiring must not fail it.
+$stripe->routes = $session( '', 'expired' );
+$check_session( $id );
+$check( 'a session the order is not waiting for does not fail it', 'on-hold' === wc_get_order( $id )->get_status() && 'pending' === ( $slot( $s )->state ?? '' ), wc_get_order( $id )->get_status() );
+
+// The customer was asked to confirm, and paid by debit instead.
+[ $s, $id ]     = $page_pay( $err( 402, 'authentication_required' ) );
+$stripe->routes = $session( 'processing' );
+$returned( $id );
+$check( 'the confirmation link comes off, so it cannot be paid twice', ! wc_get_order( $id )->needs_payment() && '' === (string) wc_get_order( $id )->get_meta( '_submex_action_url' ) );
+do_action( \Submex\Billing\Renewal_Processor::ACTION_LAPSE, $id );
+$check( 'and the confirmation deadline does not fail a payment that is clearing', 'on-hold' === wc_get_order( $id )->get_status() && 'charging' === ( $slot( $s )->state ?? '' ), array( wc_get_order( $id )->get_status(), $slot( $s )->state ?? null ) );
+$stripe->routes = $session( 'canceled' );
+$check_session( $id );
+$check( 'if the bank refuses it, the renewal is declined as if never confirmed, not left waiting', 'failed' === wc_get_order( $id )->get_status() && 'failed' === ( $slot( $s )->state ?? '' ) && array() === $stripe->sent( 'POST /v1/payment_intents' ), array( wc_get_order( $id )->get_status(), $slot( $s )->state ?? null ) );
+
+// Paid again by debit after the decline: the slot has already failed, so the retries need the order off hold.
+$stripe->routes = $session( 'processing' );
+$returned( $id );
+$held = wc_get_order( $id )->get_status();
+$stripe->routes = $session( 'canceled' );
+$check_session( $id );
+$check( 'a second debit that fails does not leave the order on hold either', 'on-hold' === $held && 'failed' === wc_get_order( $id )->get_status(), array( $held, wc_get_order( $id )->get_status() ) );
+
+// Paying early: the current period is paid for, so a refused debit must not hold the subscription.
+$s = $subscribe();
+$s->set_next_payment( gmdate( 'Y-m-d H:i:s', time() + 10 * DAY_IN_SECONDS ) );
+$s->save();
+$stripe->routes = array( 'POST /v1/payment_intents' => $err( 402, 'authentication_required' ) );
+\Submex\Plugin::instance()->get( 'processor' )->process( $s->get_id(), true );
+$order = $renewal( $s );
+$order->update_meta_data( '_submex_stripe_session', 'cs_debit' );
+$order->update_meta_data( '_submex_stripe_session_at', time() );
+$order->save();
+$id             = $order->get_id();
+$stripe->routes = $session( 'processing' );
+$returned( $id );
+$stripe->routes = $session( 'requires_payment_method' );
+$check_session( $id );
+$check( 'an early payment refused by the bank leaves the subscription active', Subscription_Status::Active === wc_get_order( $s->get_id() )->get_status_enum() && 'failed' === wc_get_order( $id )->get_status(), array( wc_get_order( $s->get_id() )->get_status(), wc_get_order( $id )->get_status() ) );
+
+// The run cannot find out whether the customer paid.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = array( 'GET /v1/checkout/sessions/cs_debit' => $err( 500, 'api_error' ) ) + $session( 'processing' );
+$process( $s );
+$check( 'a session Stripe could not look up is not taken as unpaid', 'charging' === ( $slot( $s )->state ?? '' ) && array() === $stripe->sent( 'POST /v1/payment_intents' ), array( $slot( $s )->state ?? null, $stripe->calls ) );
+
+// The automatic charge turns out to be pending too, and is seen on every run.
+$stripe->routes = array( 'GET /v1/payment_intents/search' => $ok( array( 'data' => array( array( 'id' => 'pi_auto', 'status' => 'processing', 'metadata' => array( 'submex_order' => (string) $id ) ) ) ) ) ) + $session( 'processing' );
+$returned( $id );
+$process( $s );
+$process( $s );
+$queued = count( as_get_scheduled_actions( array( 'hook' => Stripe_Gateway::ACTION_CHECK_INTENT, 'args' => array( 'order_id' => $id, 'intent_id' => 'pi_auto' ), 'status' => 'pending' ), 'ids' ) );
+$check( 'a pending charge is watched by one check, however often it is seen', 1 === $queued, $queued );
+as_unschedule_all_actions( Stripe_Gateway::ACTION_CHECK_INTENT, array( 'order_id' => $id, 'intent_id' => 'pi_auto' ) );
+
+// Back from Stripe, but Stripe could not be asked.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = array( 'GET /v1/checkout/sessions/cs_debit' => $err( 500, 'api_error' ) );
+$returned( $id );
+$stripe->routes = $session( '', 'expired' );
+$check_session( $id );
+$check( 'an unreadable session holds the order only until Stripe says it expired', 'failed' === wc_get_order( $id )->get_status(), wc_get_order( $id )->get_status() );
+
 echo "\n3. A debit that takes days\n";
 $s              = $subscribe();
 $stripe->routes = array( 'POST /v1/payment_intents' => $ok( array( 'id' => 'pi_debit', 'status' => 'processing' ) ) );

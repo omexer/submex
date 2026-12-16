@@ -26,6 +26,12 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 
 	public const ACTION_CHECK_SESSION = 'submex_stripe_check_session';
 
+	/** On a renewal order: the Checkout session it is on hold for, so only that session's failure fails the order. */
+	private const META_WAITING = '_submex_stripe_waiting';
+
+	/** On a renewal order: the confirmation link taken off while that session's payment clears. */
+	private const META_LINK = '_submex_stripe_link';
+
 	public function __construct( private readonly Stripe_Client $client ) {
 		$this->id                 = self::ID;
 		$this->method_title       = __( 'Stripe Subscriptions (Submex)', 'submex' );
@@ -241,6 +247,11 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 		$session = $this->client->get( '/v1/checkout/sessions/' . rawurlencode( $session_id ) . '?expand[]=payment_intent&expand[]=setup_intent' );
 
 		if ( ! $session['ok'] || ! $this->session_is_settled( $session['body'] ?? array() ) ) {
+			if ( 'submex_renewal' === $order->get_created_via() ) {
+				$this->await_renewal_payment( $order, $session_id, $session['ok'] ? (array) $session['body'] : array() );
+				return;
+			}
+
 			$order->update_status( 'on-hold', __( 'Waiting for Stripe to confirm the payment.', 'submex' ) );
 			return;
 		}
@@ -271,6 +282,84 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 	}
 
 	/**
+	 * A renewal whose pay-page payment is not money yet: on hold while it may still arrive, failed once it cannot.
+	 *
+	 * The renewal run leaves an order on hold without a confirmation link alone, so the link comes off
+	 * while a bank debit clears, and the order must leave on-hold when the debit fails.
+	 *
+	 * @param array<string, mixed> $body The session with its payment intent expanded; empty when Stripe could not be asked.
+	 */
+	private function await_renewal_payment( \WC_Order $order, string $session_id, array $body ): void {
+		if ( ! $order->has_status( array( 'pending', 'failed', 'on-hold' ) ) ) {
+			return;
+		}
+
+		if ( $this->session_is_dead( $body ) ) {
+			$this->fail_awaited_payment( $order, $session_id );
+			return;
+		}
+
+		$link = (string) $order->get_meta( '_submex_action_url' );
+
+		// On hold with no link: already waiting for this payment, or for an automatic charge this session must not settle.
+		if ( $order->has_status( 'on-hold' ) && '' === $link ) {
+			return;
+		}
+
+		// Until Stripe says they paid, a customer asked to confirm can still use the link.
+		if ( '' === $link || 'complete' === ( $body['status'] ?? '' ) ) {
+			$order->delete_meta_data( '_submex_action_url' );
+			$order->update_meta_data( self::META_LINK, $link );
+			$order->update_meta_data( self::META_WAITING, $session_id );
+			$order->save();
+		}
+
+		$order->update_status( 'on-hold', __( 'Waiting for Stripe to confirm the payment.', 'submex' ) );
+	}
+
+	private function fail_awaited_payment( \WC_Order $order, string $session_id ): void {
+		if ( ! $order->has_status( 'on-hold' ) || $session_id !== (string) $order->get_meta( self::META_WAITING ) ) {
+			return;
+		}
+
+		$link = (string) $order->get_meta( self::META_LINK );
+
+		$order->delete_meta_data( self::META_WAITING );
+		$order->delete_meta_data( self::META_LINK );
+
+		// The renewal run passes over an order on hold, so whatever follows it must leave that status.
+		$order->update_status( 'failed', __( 'The payment made on the pay page did not go through.', 'submex' ) );
+
+		$subscription = wc_get_order( (int) $order->get_meta( '_submex_subscription_id' ) );
+		$slots        = \Submex\Plugin::instance()->get( 'charge_slots' );
+		$slot         = $subscription instanceof \Submex\Domain\Subscription && $slots instanceof \Submex\Data\Charge_Slot_Repository ? $slots->latest_unsettled( $subscription->get_id() ) : null;
+
+		// An active subscription is charged by its next run (a payment made early, on its own date), and a slot
+		// already failed has had its decline. Only one on hold for a confirmation has nothing left to move it.
+		if ( '' === $link || ! $slot || (int) $slot->renewal_order_id !== $order->get_id() || \Submex\Data\Charge_Slot_Repository::STATE_CHARGING !== $slot->state || \Submex\Domain\Subscription_Status::OnHold !== $subscription->get_status_enum() ) {
+			return;
+		}
+
+		// Its deadline did nothing while the link was off: count the confirmation as missed now.
+		$order->update_meta_data( '_submex_action_url', $link );
+		$order->save();
+
+		do_action( \Submex\Billing\Renewal_Processor::ACTION_LAPSE, $order->get_id() );
+	}
+
+	/**
+	 * Whether a session can no longer bring in money: it expired unpaid, or its bank debit failed.
+	 *
+	 * @param array<string, mixed> $body
+	 */
+	private function session_is_dead( array $body ): bool {
+		$status = (string) ( $body['status'] ?? '' );
+		$intent = is_array( $body['payment_intent'] ?? null ) ? (string) ( $body['payment_intent']['status'] ?? '' ) : '';
+
+		return 'expired' === $status || ( 'complete' === $status && in_array( $intent, array( 'requires_payment_method', 'canceled' ), true ) );
+	}
+
+	/**
 	 * Settle a Checkout payment the customer never returned from, until its session closes.
 	 *
 	 * @param int|string $order_id
@@ -283,7 +372,7 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 			return;
 		}
 
-		$session = $this->client->get( '/v1/checkout/sessions/' . rawurlencode( $session_id ) );
+		$session = $this->client->get( '/v1/checkout/sessions/' . rawurlencode( $session_id ) . '?expand[]=payment_intent' );
 		$body    = $session['ok'] ? (array) $session['body'] : array();
 
 		if ( $body && $this->session_is_settled( $body ) ) {
@@ -291,12 +380,21 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 			return;
 		}
 
-		// An open session can be paid until Stripe closes it a day on; a completed one may still be clearing, and a failed lookup proves nothing.
-		$age   = time() - (int) $order->get_meta( '_submex_stripe_session_at' );
 		$state = $body ? (string) ( $body['status'] ?? '' ) : 'unknown';
-		$until = 'open' === $state ? 2 * DAY_IN_SECONDS : 7 * DAY_IN_SECONDS;
 
-		if ( 'expired' !== $state && $age < $until ) {
+		if ( 'submex_renewal' === $order->get_created_via() && in_array( $state, array( 'complete', 'expired' ), true ) ) {
+			$this->await_renewal_payment( $order, $session_id, $body );
+		}
+
+		if ( $this->session_is_dead( $body ) ) {
+			return;
+		}
+
+		// An open session can be paid until Stripe closes it a day on; a bank debit can take a fortnight, and a failed lookup proves nothing.
+		$age   = time() - (int) $order->get_meta( '_submex_stripe_session_at' );
+		$until = 'open' === $state ? 2 * DAY_IN_SECONDS : 30 * DAY_IN_SECONDS;
+
+		if ( $age < $until ) {
 			self::schedule_session_check( $order->get_id(), HOUR_IN_SECONDS );
 		}
 	}

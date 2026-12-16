@@ -25,6 +25,7 @@ $harness = new class() implements \Submex\Gateways\Recurring_Gateway {
 	public int $reconciles    = 0;
 	public array $keys        = array();
 	public ?Charge_Result $verdict = null;
+	public ?Closure $during        = null;
 
 	public function id(): string { return Test_Gateway::ID; }
 	public function title(): string { return 'Harness'; }
@@ -46,6 +47,7 @@ $harness = new class() implements \Submex\Gateways\Recurring_Gateway {
 	}
 	public function reconcile( Subscription $s, string $k ): ?Charge_Result {
 		++$this->reconciles;
+		$this->during && ( $this->during )();
 		return $this->verdict;
 	}
 	public function cancel_mandate( Subscription $s ): bool { return true; }
@@ -304,6 +306,146 @@ $s9->transition_to( Subscription_Status::Active, 'Retrying, as the harness.' );
 $s9->save();
 $processor->process( $s9->get_id() );
 $check( 'once that payment fails, the retry charges', $charges_before + 1 === $harness->charges, $harness->charges );
+
+echo "\n7b. A charge of unknown outcome whose renewal is being paid on its pay page\n";
+// Sent, never answered; then the customer paid the order by Direct Debit, which is still clearing.
+$clearing = function ( string $email, int $due_offset = -HOUR_IN_SECONDS ) use ( $make, $processor, $slots, $harness ): array {
+	$s             = $make( $email, $due_offset );
+	$harness->next = 'unknown';
+	$processor->process( $s->get_id(), $due_offset > 0 );
+	$slot  = $slots->latest_unsettled( $s->get_id() );
+	$order = $slot ? wc_get_order( (int) $slot->renewal_order_id ) : null;
+	if ( ! $order instanceof WC_Order || Charge_Slot_Repository::STATE_CHARGING !== $slot->state || ! Charge_Slot_Repository::was_sent( $slot ) ) {
+		submex_test_abort( 'a timed-out charge did not leave a sent, charging slot with an order: ' . wp_json_encode( $slot ) );
+	}
+	$order->set_transaction_id( 'PM_paypage' );
+	$order->update_status( 'on-hold', 'Direct Debit submitted on the pay page.' );
+	return array( $s->get_id(), (int) $slot->period_index, $order->get_id() );
+};
+$slot_state = fn( int $id, int $period ): string => (string) ( $slots->find( $id, $period )->state ?? '' );
+
+$verdicts = array(
+	'no record'                => null,
+	'a re-sendable answer'     => Charge_Result::resend_safe( 'Ask again.' ),
+	'no answer'                => Charge_Result::error( 'Timed out again.' ),
+	'a refusal'                => Charge_Result::soft_decline( 'insufficient_funds', 'No money.' ),
+	'a pending debit'          => Charge_Result::pending( 'dd_first', 'Submitted to the bank.' ),
+	'a confirmation request'   => Charge_Result::requires_action( 'https://bank.example.test/confirm', 'pi_old' ),
+);
+$n = 0;
+foreach ( $verdicts as $what => $verdict ) {
+	list( $id, $period, $order_id ) = $clearing( 'clearing-' . ( ++$n ) . '@example.test' );
+	$harness->verdict = $verdict;
+	$harness->next    = 'success';
+	$before           = $harness->charges;
+	$processor->process( $id );
+	$processor->process( $id );
+	$order = wc_get_order( $order_id );
+	$check( "with {$what} from the gateway, it is not charged as well", $before === $harness->charges, array( $before, $harness->charges ) );
+	$check( '… the slot stays charging, the order stays on hold and cannot be paid twice', Charge_Slot_Repository::STATE_CHARGING === $slot_state( $id, $period ) && 'on-hold' === $order->get_status() && ! $order->needs_payment(), array( $slot_state( $id, $period ), $order->get_status() ) );
+	$waits = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->prefix}submex_activity WHERE subscription_id = %d AND message LIKE %s", $id, '%still clearing%' ) );
+	$check( '… the pay-page payment keeps its reference, and the wait is logged once', 'PM_paypage' === $order->get_transaction_id() && 1 === $waits, array( $order->get_transaction_id(), $waits ) );
+	$check( '… and the subscription keeps its status while the bank collects', Subscription_Status::Active === wc_get_order( $id )->get_status_enum(), wc_get_order( $id )->get_status() );
+}
+// What a gateway leaves while a Direct Debit is being set up: on hold, no reference yet.
+list( $id, $period, $order_id ) = $clearing( 'clearing-noref@example.test' );
+$order = wc_get_order( $order_id );
+$order->set_transaction_id( '' );
+$order->save();
+$harness->verdict = null;
+$harness->next    = 'success';
+$before           = $harness->charges;
+$processor->process( $id );
+$check( 'nor is one with no payment reference yet', $before === $harness->charges && Charge_Slot_Repository::STATE_CHARGING === $slot_state( $id, $period ), array( $harness->charges - $before, $slot_state( $id, $period ) ) );
+
+// Only asked to confirm, nothing paid: the same key is asked again, as before.
+list( $id, $period, $order_id ) = $clearing( 'clearing-unconfirmed@example.test' );
+$order = wc_get_order( $order_id );
+$order->set_transaction_id( '' );
+$order->update_meta_data( '_submex_action_url', 'https://bank.example.test/confirm' );
+$order->save();
+$before = $harness->charges;
+$processor->process( $id );
+$check( 'an order only waiting for its customer to confirm is not mistaken for one being paid', $before + 1 === $harness->charges, $harness->charges - $before );
+
+// An earlier attempt's reference is not a payment made since the customer was asked to confirm.
+list( $id, $period, $order_id ) = $clearing( 'clearing-oldref@example.test' );
+wc_get_order( $order_id )->update_status( 'pending' );
+$harness->verdict = Charge_Result::requires_action( 'https://bank.example.test/confirm', 'pi_new' );
+$processor->process( $id );
+$s = wc_get_order( $id );
+$s->transition_to( Subscription_Status::Active, 'Reactivated, as the harness.' );
+$s->save();
+$processor->process( $id );
+$check( 'nor is one carrying only an old reference', Subscription_Status::OnHold === wc_get_order( $id )->get_status_enum(), wc_get_order( $id )->get_status() );
+$harness->verdict = null;
+
+// The customer comes back from the pay page while the gateway is being asked.
+list( $id, $period, $order_id ) = $clearing( 'clearing-race@example.test' );
+wc_get_order( $order_id )->update_status( 'pending' );
+$harness->during = static fn() => wc_get_order( $order_id )->update_status( 'on-hold', 'Direct Debit submitted on the pay page.' );
+$before          = $harness->charges;
+$processor->process( $id );
+$harness->during = null;
+$check( 'a payment submitted while the gateway is being asked is seen', $before === $harness->charges && Charge_Slot_Repository::STATE_CHARGING === $slot_state( $id, $period ), array( $harness->charges - $before, $slot_state( $id, $period ) ) );
+
+list( $id, $period, $order_id ) = $clearing( 'clearing-paid@example.test' );
+$harness->verdict = null;
+$harness->next    = 'success';
+$before           = $harness->charges;
+$processor->process( $id );
+wc_get_order( $order_id )->payment_complete( 'PM_paypage' );
+$check( 'once it clears, the slot is paid and the next payment moves on, with no charge', $before === $harness->charges && Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ) && strtotime( wc_get_order( $id )->get_next_payment() . ' UTC' ) > time(), array( $harness->charges - $before, $slot_state( $id, $period ), wc_get_order( $id )->get_next_payment() ) );
+
+list( $id, $period, $order_id ) = $clearing( 'clearing-failed@example.test' );
+$harness->verdict = null;
+$harness->next    = 'success';
+$before           = $harness->charges;
+$processor->process( $id );
+wc_get_order( $order_id )->update_status( 'failed', 'The bank refused the Direct Debit.' );
+$processor->process( $id );
+$check( 'if the bank refuses it, the next run charges, once', $before + 1 === $harness->charges && Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ), array( $harness->charges - $before, $slot_state( $id, $period ) ) );
+
+list( $id, $period, $order_id ) = $clearing( 'clearing-landed@example.test' );
+$harness->verdict = Charge_Result::success( 'ch_landed' );
+$before           = $harness->charges;
+$processor->process( $id );
+$order = wc_get_order( $order_id );
+$notes = implode( ' ', wp_list_pluck( wc_get_order_notes( array( 'order_id' => $order_id ) ), 'content' ) );
+$check( 'the first charge found paid is recorded', $before === $harness->charges && Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ) && $order->is_paid(), array( $slot_state( $id, $period ), $order->get_status() ) );
+$check( 'and the merchant is told the pay-page payment is a second one', str_contains( $notes, 'PM_paypage' ) && str_contains( $notes, 'refund' ), $notes );
+
+// Paid early, declined and cancelled would free the due date for a fresh slot and a second collection.
+list( $id, $period, $order_id ) = $clearing( 'clearing-early@example.test', 5 * DAY_IN_SECONDS );
+$harness->verdict = Charge_Result::soft_decline( 'insufficient_funds', 'No money.' );
+$processor->process( $id, true );
+$check( 'a payment made early keeps its slot and order too', Charge_Slot_Repository::STATE_CHARGING === $slot_state( $id, $period ) && 'on-hold' === wc_get_order( $order_id )->get_status(), array( $slot_state( $id, $period ), wc_get_order( $order_id )->get_status() ) );
+
+// Once asked to confirm the charge, the customer paid on the pay page instead: the old link stays, the reference shows the payment.
+list( $id, $period, $order_id ) = $clearing( 'clearing-link@example.test' );
+$order = wc_get_order( $order_id );
+$order->update_meta_data( '_submex_action_url', 'https://bank.example.test/confirm' );
+$order->save();
+$harness->verdict = null;
+$harness->next    = 'success';
+$before           = $harness->charges;
+$processor->process( $id );
+$check( 'nor one paid on its pay page after being asked to confirm', $before === $harness->charges && Charge_Slot_Repository::STATE_CHARGING === $slot_state( $id, $period ), array( $harness->charges - $before, $slot_state( $id, $period ) ) );
+
+// Claimed, then cut off before the charge was sent; the customer paid the order it left.
+$s12   = $make( 'clearing-claimed@example.test' );
+$from  = new DateTimeImmutable( $s12->get_next_payment(), new DateTimeZone( 'UTC' ) );
+$row   = $slots->claim( $s12->get_id(), 0, $from, $from, $from->modify( '+1 month' ) );
+$order = $free->get( 'order_factory' )->create( $s12, $row );
+$slots->attach_order( (int) $row->id, $order->get_id() );
+$order->set_transaction_id( 'PM_paypage' );
+$order->update_status( 'on-hold', 'Direct Debit submitted on the pay page.' );
+$harness->verdict = null;
+$harness->next    = 'success';
+$before           = $harness->charges;
+$processor->process( $s12->get_id() );
+$check( 'a claimed slot that was never sent is not sent either', $before === $harness->charges && Charge_Slot_Repository::STATE_CLAIMED === $slot_state( $s12->get_id(), 0 ), array( $harness->charges - $before, $slot_state( $s12->get_id(), 0 ) ) );
+$harness->verdict = null;
 
 echo "\n8. Paying early by Direct Debit\n";
 $early_was = get_option( Early_Renewal::OPTION, null );

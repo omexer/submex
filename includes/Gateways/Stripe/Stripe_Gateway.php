@@ -155,7 +155,19 @@ class Stripe_Gateway implements Recurring_Gateway {
 			}
 
 			if ( 'processing' === ( $intent['status'] ?? '' ) ) {
-				self::schedule_intent_check( (int) ( $intent['metadata']['submex_order'] ?? 0 ), (string) $intent['id'] );
+				$order_id = (int) ( $intent['metadata']['submex_order'] ?? 0 );
+
+				// Asked every hour while a pay-page payment clears, and each check queues its own successor.
+				if ( ! function_exists( 'as_next_scheduled_action' ) || ! as_next_scheduled_action(
+					self::ACTION_CHECK_INTENT,
+					array(
+						'order_id'  => $order_id,
+						'intent_id' => (string) $intent['id'],
+					),
+					Renewal_Scheduler::GROUP
+				) ) {
+					self::schedule_intent_check( $order_id, (string) $intent['id'] );
+				}
 
 				return Charge_Result::pending( (string) $intent['id'], 'Stripe is still processing the payment.' );
 			}
@@ -208,11 +220,22 @@ class Stripe_Gateway implements Recurring_Gateway {
 
 		$session = $this->client->get( '/v1/checkout/sessions/' . rawurlencode( $session_id ) . '?expand[]=payment_intent' );
 
-		if ( ! $session['ok'] || 'paid' !== ( $session['body']['payment_status'] ?? '' ) ) {
+		$intent = (array) ( $session['body']['payment_intent'] ?? array() );
+
+		// A bank debit they chose there is still clearing; charging the saved card too would collect the renewal twice.
+		if ( $session['ok'] && 'processing' === ( $intent['status'] ?? '' ) && '' !== (string) ( $intent['id'] ?? '' ) ) {
+			return $this->processing( $renewal, (string) $intent['id'] );
+		}
+
+		// Unless Stripe says there is no such session, the customer may have paid there; ask again before charging.
+		if ( ! $session['ok'] && 404 !== $session['status'] ) {
+			return Charge_Result::error( $session['error'] );
+		}
+
+		if ( 'paid' !== ( $session['body']['payment_status'] ?? '' ) ) {
 			return null;
 		}
 
-		$intent = (array) ( $session['body']['payment_intent'] ?? array() );
 		$method = (string) ( $intent['payment_method'] ?? '' );
 
 		// The card they paid with is the one they chose; renewals follow it.

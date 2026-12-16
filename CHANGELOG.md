@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* **Fixed: a renewal being paid on its pay page could be charged as well.** When an automatic charge got no answer and the customer then paid the same renewal on its pay page by Direct Debit or bank transfer, a later run sent the charge again if the gateway had no record of it (or said it was safe to re-send), or marked the order being paid as failed if the gateway reported a refusal, so the next attempt charged it. `Renewal_Processor::resume()` now leaves the slot, order and subscription alone while that payment clears: paid, the order settles the period; failed, the next hourly run takes the charge up again. If the gateway did take the first charge, it is recorded and an order note says the customer may have paid twice. Tests: `test-pending-charge`, `test-stripe-unattended`.
+* **Fixed: Stripe bank debits paid on a renewal's pay page.** While one clears, the renewal order waits without its confirmation link, so it can neither be paid twice nor be failed by the confirmation deadline; once the debit fails or its session expires the order is marked failed, so the renewal is charged again instead of waiting for ever; and a renewal run that meets one first records it as pending rather than charging the saved card. If Stripe cannot say whether the session was paid, the charge waits instead of going ahead. Sessions are watched for 30 days instead of 7.
+
 ## 1.4.2
 
 * **New look for the admin screens.** Slate text, a navy primary colour, cards without outlines or shadows, a tinted table header and squarer status badges, set in the shared `--submex-*` and `--sb-*` tokens and the `window.submex.ui` components, so Pro's screens change with it. Light theme only. No markup, hook or export changes.
