@@ -36,12 +36,29 @@ jobs:
 
       - run: npm ci
 
+      # Docker Hub limits downloads per address, and GitHub's runners share theirs ("429 Too
+      # Many Requests"). Google mirrors its popular images; what it lacks still comes from Hub.
+      - name: Pull images through a Docker Hub mirror
+        run: |
+          sudo mkdir -p /etc/docker
+          [ -s /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
+          sudo cp "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
+          sudo systemctl restart docker
+
       # A disposable site with the plugin activated from WP-CLI and nobody ever opening
       # wp-admin — how plenty of real stores are set up, and how Submex once lost its tables.
       - name: Start WordPress
         env:
           WP_ENV_PHP_VERSION: ${{ matrix.php }}
-        run: npx wp-env start
+        # A download or a slow database can fail the first start; starting again picks up from there.
+        run: |
+          for attempt in 1 2 3; do
+            npx wp-env start && exit 0
+            echo "wp-env start failed (attempt $attempt of 3); retrying in 20 seconds"
+            sleep 20
+          done
+          exit 1
 
       - name: Run the integration suite
         run: bash tools/test.sh
