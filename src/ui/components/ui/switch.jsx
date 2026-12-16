@@ -23,7 +23,7 @@ export const Switch = forwardRef(
 			/>
 			<span
 				aria-hidden="true"
-				className="sb-pointer-events-none sb-absolute sb-inset-0 sb-rounded-full sb-bg-muted-foreground/70 sb-transition-colors peer-checked:sb-bg-primary peer-focus-visible:sb-ring-2 peer-focus-visible:sb-ring-ring peer-focus-visible:sb-ring-offset-2 peer-disabled:sb-opacity-50 motion-reduce:sb-transition-none"
+				className="sb-pointer-events-none sb-absolute sb-inset-0 sb-rounded-full sb-bg-input sb-transition-colors peer-checked:sb-bg-primary peer-focus-visible:sb-ring-2 peer-focus-visible:sb-ring-ring peer-focus-visible:sb-ring-offset-2 peer-disabled:sb-opacity-50 motion-reduce:sb-transition-none"
 			/>
 			<span
 				aria-hidden="true"

@@ -6,7 +6,7 @@ export const Table = forwardRef( ( { className, ...props }, ref ) => (
 		<table
 			ref={ ref }
 			className={ cn(
-				'sb-w-full sb-caption-bottom sb-text-sm',
+				'sb-w-full sb-caption-bottom sb-border-collapse sb-text-sm',
 				className
 			) }
 			{ ...props }
@@ -52,7 +52,7 @@ export const TableHead = forwardRef( ( { className, ...props }, ref ) => (
 	<th
 		ref={ ref }
 		className={ cn(
-			'sb-h-10 sb-px-3 sb-text-left sb-align-middle sb-text-xs sb-font-medium sb-text-muted-foreground',
+			'sb-h-[38px] sb-bg-[#f9fafb] sb-px-2 sb-text-left sb-align-middle sb-text-sm sb-font-medium sb-text-foreground first:sb-pl-5 last:sb-pr-5',
 			className
 		) }
 		{ ...props }
@@ -63,7 +63,10 @@ TableHead.displayName = 'TableHead';
 export const TableCell = forwardRef( ( { className, ...props }, ref ) => (
 	<td
 		ref={ ref }
-		className={ cn( 'sb-px-3 sb-py-3 sb-align-middle', className ) }
+		className={ cn(
+			'sb-px-2 sb-py-4 sb-align-middle first:sb-pl-5 last:sb-pr-5',
+			className
+		) }
 		{ ...props }
 	/>
 ) );

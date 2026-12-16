@@ -103,7 +103,7 @@ function SortHeader( { column, label, sort, onSort, className } ) {
 				onClick={ () =>
 					onSort( { orderby: SORTABLE[ column ], order: next } )
 				}
-				className="sb-inline-flex sb-items-center sb-gap-1 sb-font-medium hover:sb-text-foreground"
+				className="sb-inline-flex sb-items-center sb-gap-1 sb-p-0 sb-font-medium hover:sb-text-foreground"
 				aria-label={ sprintf(
 					/* translators: %s: column name. */
 					__( 'Sort by %s', 'submex' ),
@@ -327,9 +327,9 @@ export function List( {
 			type="button"
 			aria-pressed={ query.status === key }
 			onClick={ () => set( { status: key, page: 1 } ) }
-			className={ `sb-rounded-md sb-px-2.5 sb-py-1 sb-text-xs sb-font-medium ${
+			className={ `sb-rounded-md sb-px-3 sb-py-1.5 sb-text-[13px] sb-font-medium sb-leading-5 ${
 				query.status === key
-					? 'sb-bg-primary sb-text-primary-foreground'
+					? 'sb-bg-[#eaecf0] sb-text-foreground'
 					: 'sb-text-muted-foreground hover:sb-bg-accent hover:sb-text-foreground'
 			}` }
 		>
@@ -346,8 +346,8 @@ export function List( {
 				<div
 					className={ `sb-mb-4 sb-rounded-lg sb-border sb-p-3 sb-text-sm ${
 						notice.ok
-							? 'sb-border-success sb-text-success'
-							: 'sb-border-destructive sb-text-destructive'
+							? 'sb-border-[#d1eae4] sb-bg-[#e8f5f1] sb-text-success'
+							: 'sb-border-[#f8d6ce] sb-bg-[#fcebe6] sb-text-destructive'
 					}` }
 					role="status"
 				>
@@ -356,7 +356,7 @@ export function List( {
 			) : null }
 
 			<Card>
-				<div className="sb-flex sb-flex-wrap sb-items-center sb-gap-2 sb-border-b sb-p-3">
+				<div className="sb-flex sb-flex-wrap sb-items-center sb-gap-2 sb-border-b sb-px-5 sb-py-4">
 					<div className="sb-flex sb-flex-wrap sb-items-center sb-gap-1">
 						{ tab(
 							'',
@@ -385,7 +385,7 @@ export function List( {
 				</div>
 
 				{ chosen.length ? (
-					<div className="sb-flex sb-flex-wrap sb-items-center sb-gap-2 sb-border-b sb-bg-secondary sb-px-3 sb-py-2">
+					<div className="sb-flex sb-flex-wrap sb-items-center sb-gap-2 sb-border-b sb-bg-secondary sb-px-5 sb-py-2">
 						<span className="sb-text-sm sb-font-medium">
 							{ sprintf(
 								/* translators: %d: how many rows are selected. */
@@ -665,7 +665,7 @@ export function List( {
 				</CardContent>
 
 				{ rows.length ? (
-					<div className="sb-flex sb-flex-wrap sb-items-center sb-gap-3 sb-border-t sb-p-3 sb-text-sm">
+					<div className="sb-flex sb-flex-wrap sb-items-center sb-gap-3 sb-border-t sb-px-5 sb-py-6 sb-text-sm">
 						<span className="sb-text-muted-foreground">
 							{ sprintf(
 								/* translators: %d: how many subscriptions matched. */

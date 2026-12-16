@@ -9,23 +9,46 @@
 :root,
 .submex-shell {
 	--submex-bg: #fff;
-	--submex-line: #e5e7eb;
-	--submex-line-soft: #f3f4f6;
-	--submex-ink: #111827;
-	--submex-ink-soft: #6b7280;
-	--submex-accent: #4f46e5;
-	--submex-accent-dark: #4338ca;
-	--submex-accent-soft: #eef2ff;
-	--submex-good: #1a7f37;
-	--submex-warn: #bd8600;
-	--submex-bad: #b32d2e;
-	--submex-radius: 12px;
+	--submex-line: #eaecf0;
+	--submex-line-soft: #f5f6f7;
+	--submex-line-strong: #d6dae1;
+	--submex-ink: #2f3448;
+	--submex-ink-soft: #565865;
+	--submex-accent: #253241;
+	--submex-accent-dark: #1c2732;
+	--submex-accent-soft: #eaecf0;
+	--submex-good: #116a53;
+	--submex-warn: #ac6305;
+	--submex-bad: #c72f08;
+	--submex-radius: 8px;
 	--submex-radius-sm: 8px;
 	--submex-gap: 16px;
 	--submex-gap-lg: 24px;
-	--submex-shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .04);
+	/* The content is 1350px wide; the gutters sit inside the same box. */
+	--submex-gutter: 30px;
+	--submex-width: calc(1350px + 2 * var(--submex-gutter));
+	--submex-shadow: none;
 	--submex-shadow-lg: 0 10px 30px rgba(16, 24, 40, .08);
 }
+
+@media screen and (min-width: 1920px) {
+	:root,
+	.submex-shell { --submex-width: calc(1600px + 2 * var(--submex-gutter)); }
+}
+
+@media screen and (max-width: 782px) {
+	:root,
+	.submex-shell { --submex-gutter: 20px; }
+}
+
+/* Inter is loaded from WooCommerce by Admin\Assets; without it the system font stands in. */
+.submex-shell {
+	font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	letter-spacing: .02em;
+	color: var(--submex-ink-soft);
+}
+
+.submex-shell :is(h1, h2, h3, h4) { color: var(--submex-ink); }
 
 /* ------------------------------------------------------------------ layout */
 
@@ -42,9 +65,9 @@
 
 .submex-card {
 	background: var(--submex-bg);
-	border: 1px solid var(--submex-line);
+	border: 1px solid transparent;
 	border-radius: var(--submex-radius);
-	padding: 20px 22px;
+	padding: 20px;
 	margin: 0 0 var(--submex-gap);
 	max-width: 46rem;
 	box-shadow: var(--submex-shadow);
@@ -71,27 +94,24 @@
 
 .submex-stat {
 	background: var(--submex-bg);
-	border: 1px solid var(--submex-line);
+	border: 1px solid transparent;
 	border-radius: var(--submex-radius);
-	padding: 16px 18px;
-	box-shadow: 0 1px 1px rgba(0, 0, 0, .04);
+	padding: 20px;
 }
 
 .submex-stat__label {
 	display: block;
 	font-size: 12px;
 	font-weight: 500;
-	text-transform: uppercase;
-	letter-spacing: .04em;
 	color: var(--submex-ink-soft);
 	margin-bottom: 6px;
 }
 
 .submex-stat__value {
 	display: block;
-	font-size: 26px;
-	line-height: 1.2;
-	font-weight: 400;
+	font-size: 20px;
+	line-height: 28px;
+	font-weight: 600;
 	color: var(--submex-ink);
 }
 
@@ -113,24 +133,24 @@
 
 .submex-pill {
 	display: inline-block;
-	padding: 2px 10px;
-	border-radius: 999px;
+	padding: 3px 8px;
+	border-radius: 6px;
 	font-size: 12px;
 	font-weight: 500;
-	line-height: 1.7;
+	line-height: 13px;
 	white-space: nowrap;
 	border: 1px solid transparent;
 }
 
 .submex-pill--active,
-.submex-pill--submex-active { background: #edfaef; color: #14663a; border-color: #b8e6c4; }
-.submex-pill--submex-trialling { background: #eef4fb; color: #1c5d99; border-color: #bcd8f0; }
+.submex-pill--submex-active { background: #d1eae4; color: #116a53; }
+.submex-pill--submex-trialling { background: #eaecf0; color: #2f3448; }
 .submex-pill--submex-on-hold,
 .submex-pill--submex-pending,
-.submex-pill--submex-cancelling { background: #fdf6e6; color: #8a6300; border-color: #f0dca8; }
+.submex-pill--submex-cancelling { background: #fde8cd; color: #ac6305; }
 .submex-pill--submex-cancelled,
-.submex-pill--submex-expired { background: #f6f7f7; color: #50575e; border-color: #dcdcde; }
-.submex-pill--submex-switched { background: #f4f0fa; color: #5f3dc4; border-color: #d9cdf0; }
+.submex-pill--submex-expired { background: #eaecf0; color: #2f3448; }
+.submex-pill--submex-switched { background: #eaecf0; color: #2f3448; }
 
 /* -------------------------------------------------------------- checklist */
 
@@ -411,7 +431,7 @@
  * The frame every Submex screen sits in.
  * ------------------------------------------------------------------------ */
 
-body.submex-admin #wpwrap { background: #f6f7fb; }
+body.submex-admin #wpwrap { background: #f3f5fa; }
 body.submex-admin #wpcontent { padding-left: 0; }
 
 .submex-shell__bar {
@@ -431,10 +451,8 @@ body.submex-admin #wpcontent { padding-left: 0; }
 }
 
 .submex-shell__inner {
-	max-width: 1240px;
 	min-height: 64px;
-	margin: 0 auto;
-	padding: 0 24px;
+	padding: 0 var(--submex-gutter);
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -452,29 +470,29 @@ body.submex-admin #wpcontent { padding-left: 0; }
 .submex-crumbs__current { overflow: hidden; color: var(--submex-ink); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
 
 .submex-shell__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; font-size: 14px; }
-.submex-shell__meta a { display: inline-flex; align-items: center; gap: 6px; color: #3c434a; text-decoration: none; }
+.submex-shell__meta a { display: inline-flex; align-items: center; gap: 6px; color: var(--submex-ink); text-decoration: none; }
 .submex-shell__meta a:hover { color: var(--submex-accent); }
-.submex-shell__meta a.submex-shell__upgrade { padding: 7px 14px; border-radius: 6px; background: #fff4e8; color: var(--submex-ink); font-weight: 500; }
-.submex-shell__meta a.submex-shell__upgrade:hover, .submex-shell__meta a.submex-shell__upgrade:focus { background: #ffe7cc; color: var(--submex-ink); }
-.submex-shell__upgrade svg { width: 20px; height: 20px; color: #f0801a; }
+.submex-shell__meta a.submex-shell__upgrade { padding: 7px 14px; border-radius: 8px; background: #fef4e6; color: var(--submex-ink); font-weight: 500; }
+.submex-shell__meta a.submex-shell__upgrade:hover, .submex-shell__meta a.submex-shell__upgrade:focus { background: #fde8cd; color: var(--submex-ink); }
+.submex-shell__upgrade svg { width: 20px; height: 20px; color: #f58e07; }
 
-.submex-shell__body.wrap { max-width: 1240px; margin: 0 auto; padding: 28px 24px 0; box-sizing: border-box; }
+.submex-shell__body.wrap { max-width: var(--submex-width); margin: 0 auto; padding: 28px var(--submex-gutter) 0; box-sizing: border-box; }
 .submex-shell .wp-header-end { visibility: hidden; margin: 0; border: 0; }
 
 .submex-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 0 0 24px; }
-.wrap .submex-head__title { margin: 0; padding: 0; font-size: 24px; font-weight: 650; line-height: 1.25; color: var(--submex-ink); }
+.wrap .submex-head__title { margin: 0; padding: 0; font-size: 20px; font-weight: 600; line-height: 28px; color: var(--submex-ink); }
 .submex-head__subtitle { margin: 6px 0 0; font-size: 14px; color: var(--submex-ink-soft); }
 .submex-head__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-.submex-shell__foot { max-width: 1240px; margin: 48px auto 0; padding: 0 24px 8px; font-size: 13px; text-align: center; color: var(--submex-ink-soft); box-sizing: border-box; }
+.submex-shell__foot { max-width: var(--submex-width); margin: 48px auto 0; padding: 0 var(--submex-gutter) 8px; font-size: 13px; text-align: center; color: var(--submex-ink-soft); box-sizing: border-box; }
 .submex-shell__foot a { color: var(--submex-ink-soft); }
 
 /* ---------------------------------------------------------------------------
  * Components the server-rendered screens share with the React ones.
  * ------------------------------------------------------------------------ */
 
-.submex-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px; border: 1px solid var(--submex-line); border-radius: 8px; background: #fff; color: var(--submex-ink); font-size: 13px; font-weight: 500; line-height: 1; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background .12s, border-color .12s, color .12s; }
-.submex-btn:hover, .submex-btn:focus { border-color: #d1d5db; background: #f9fafb; color: var(--submex-ink); }
+.submex-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 16px; border: 1px solid var(--submex-line-strong); border-radius: 8px; background: #fff; color: var(--submex-ink); font-size: 14px; font-weight: 500; line-height: 1; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background .12s, border-color .12s, color .12s; }
+.submex-btn:hover, .submex-btn:focus { border-color: var(--submex-line-strong); background: var(--submex-line-soft); color: var(--submex-ink); }
 .submex-btn:focus-visible { outline: 2px solid var(--submex-accent); outline-offset: 2px; }
 .submex-btn--primary { border-color: var(--submex-accent); background: var(--submex-accent); color: #fff; }
 .submex-btn--primary:hover, .submex-btn--primary:focus { border-color: var(--submex-accent-dark); background: var(--submex-accent-dark); color: #fff; }
@@ -486,21 +504,21 @@ body.submex-admin #wpcontent { padding-left: 0; }
 
 .submex-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
 
-.submex-tile { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid var(--submex-line); border-radius: var(--submex-radius); background: #fff; transition: border-color .15s, box-shadow .15s; }
-.submex-tile:hover { border-color: #d1d5db; box-shadow: 0 4px 16px rgba(17, 24, 39, .06); }
+.submex-tile { display: flex; flex-direction: column; gap: 12px; padding: 18px; border: 1px solid transparent; border-radius: var(--submex-radius); background: #fff; transition: border-color .15s, box-shadow .15s; }
+.submex-tile:hover { border-color: var(--submex-line-strong); }
 .submex-tile__top { display: flex; align-items: center; gap: 12px; }
-.submex-tile__icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 10px; background: var(--submex-accent-soft); color: var(--submex-accent); font-size: 15px; font-weight: 700; }
+.submex-tile__icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 8px; background: var(--submex-accent-soft); color: var(--submex-accent); font-size: 15px; font-weight: 700; }
 .submex-tile__icon img { width: 100%; height: 100%; object-fit: cover; }
 .submex-tile__title { margin: 0; font-size: 14px; font-weight: 600; color: var(--submex-ink); }
 .submex-tile__meta { margin: 2px 0 0; font-size: 12px; color: var(--submex-ink-soft); }
 .submex-tile__body { flex: 1; margin: 0; font-size: 13px; line-height: 1.55; color: var(--submex-ink-soft); }
 .submex-tile__foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 4px; }
 
-.submex-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; background: #f3f4f6; color: #4b5563; font-size: 12px; font-weight: 500; line-height: 1.6; white-space: nowrap; }
+.submex-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; background: #eaecf0; color: #2f3448; font-size: 12px; font-weight: 500; line-height: 13px; white-space: nowrap; }
 .submex-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.submex-badge--good { background: #ecfdf5; color: #047857; }
-.submex-badge--warn { background: #fffbeb; color: #b45309; }
-.submex-badge--bad { background: #fef2f2; color: #b91c1c; }
+.submex-badge--good { background: #d1eae4; color: #116a53; }
+.submex-badge--warn { background: #fde8cd; color: #ac6305; }
+.submex-badge--bad { background: #f8d6ce; color: #9b2406; }
 .submex-badge--brand { background: var(--submex-accent-soft); color: var(--submex-accent-dark); }
 
 .submex-report-card__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
@@ -553,7 +571,7 @@ body.submex-admin #wpcontent { padding-left: 0; }
 
 .submex-settings__tab svg {
 	flex: none;
-	color: #3c434a;
+	color: var(--submex-ink);
 }
 
 .submex-settings__tab:hover,
@@ -725,8 +743,8 @@ body.submex-admin #wpcontent { padding-left: 0; }
 .submex-settings .submex-input {
 	min-height: 40px;
 	padding: 0 12px;
-	border: 1px solid #c3c4c7;
-	border-radius: 4px;
+	border: 1px solid var(--submex-line-strong);
+	border-radius: 8px;
 	background-color: #fff;
 	color: var(--submex-ink);
 	font-size: 14px;
@@ -799,7 +817,7 @@ body.submex-admin #wpcontent { padding-left: 0; }
 	position: absolute;
 	inset: 0;
 	border-radius: 999px;
-	background: #c3c4c7;
+	background: var(--submex-line-strong);
 	transition: background 120ms ease;
 	pointer-events: none;
 }
@@ -920,7 +938,7 @@ body.submex-admin #wpcontent { padding-left: 0; }
 }
 
 .submex-setup.is-complete .submex-setup__count {
-	background: #ecfdf5;
+	background: #d1eae4;
 	color: var(--submex-good);
 }
 
@@ -1129,14 +1147,14 @@ body.submex-admin #wpcontent { padding-left: 0; }
 }
 
 .submex-notice--good {
-	border-color: #bbf7d0;
-	background: #f0fdf4;
+	border-color: #d1eae4;
+	background: #e8f5f1;
 	color: var(--submex-good);
 }
 
 .submex-notice--bad {
-	border-color: #fecaca;
-	background: #fef2f2;
+	border-color: #f8d6ce;
+	background: #fcebe6;
 	color: var(--submex-bad);
 }
 
@@ -1156,7 +1174,7 @@ body.submex-admin #wpcontent { padding-left: 0; }
 	border: 0;
 	border-radius: 8px;
 	background: none;
-	color: #3c434a;
+	color: var(--submex-ink);
 	cursor: pointer;
 	list-style: none;
 }
@@ -1298,9 +1316,9 @@ body.submex-admin #wpcontent { padding-left: 0; }
 }
 
 .submex-other-notices {
-	max-width: 1240px;
+	max-width: var(--submex-width);
 	margin: 0 auto;
-	padding: 8px 24px;
+	padding: 8px var(--submex-gutter);
 	box-sizing: border-box;
 }
 

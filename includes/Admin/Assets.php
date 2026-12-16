@@ -44,6 +44,26 @@ class Assets {
 	}
 
 	/**
+	 * Borrows the Inter file WooCommerce ships, so there is no second copy to bundle and nothing
+	 * fetched from a third party. A WooCommerce without it leaves the system font in place.
+	 */
+	private function add_font(): void {
+		$file = 'assets/fonts/Inter-VariableFont_slnt,wght.woff2';
+
+		if ( ! defined( 'WC_PLUGIN_FILE' ) || ! is_readable( plugin_dir_path( WC_PLUGIN_FILE ) . $file ) ) {
+			return;
+		}
+
+		wp_add_inline_style(
+			'submex-admin',
+			sprintf(
+				'@font-face{font-family:Inter;font-style:normal;font-weight:100 900;font-display:swap;src:url("%s") format("woff2")}',
+				esc_url_raw( plugins_url( $file, WC_PLUGIN_FILE ) )
+			)
+		);
+	}
+
+	/**
 	 * @param string $hook
 	 */
 	public function enqueue( $hook ): void {
@@ -57,6 +77,7 @@ class Assets {
 			array(),
 			self::version( 'assets/css/admin.css' )
 		);
+		$this->add_font();
 
 		wp_enqueue_script(
 			'submex-admin',

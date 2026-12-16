@@ -49,10 +49,10 @@ export function Stat( { label, value, meta, delta, children } ) {
 	return (
 		<Card>
 			<CardContent className="sb-p-5">
-				<span className="sb-block sb-text-sm sb-text-muted-foreground">
+				<span className="sb-block sb-text-xs sb-font-medium sb-text-muted-foreground">
 					{ label }
 				</span>
-				<span className="sb-mt-1 sb-block sb-text-3xl sb-font-semibold sb-tabular-nums sb-leading-tight">
+				<span className="sb-mt-1 sb-block sb-text-xl sb-font-semibold sb-tabular-nums">
 					{ value }
 				</span>
 				{ meta ? (
