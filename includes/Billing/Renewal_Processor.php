@@ -52,7 +52,8 @@ class Renewal_Processor {
 		private readonly Gateway_Registry $gateways,
 		private readonly Renewal_Order_Factory $orders,
 		private readonly Renewal_Scheduler $scheduler,
-		private readonly Lock $lock
+		private readonly Lock $lock,
+		private readonly Renewal_Stall_Notice $stalls
 	) {}
 
 	public function register(): void {
@@ -137,7 +138,7 @@ class Renewal_Processor {
 		}
 
 		// Staging clones must never charge a real customer.
-		if ( ! $this->is_billing_site( $subscription ) ) {
+		if ( ! self::is_billing_site( $subscription ) ) {
 			$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, 'Renewal halted: this site is not the one the subscription was created on.' );
 			return;
 		}
@@ -179,7 +180,13 @@ class Renewal_Processor {
 			// hand. Moving on from it would set the period count back, and instalment and cap
 			// rules count payments from it, so leave it for the merchant to correct.
 			if ( (int) $claimed->period_index < (int) $subscription->get_period_index() ) {
-				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Renewal skipped: the next payment date is the start of period %d, which is paid but not the latest (%d). Set the next payment date after the latest paid period.', $claimed->period_index, $subscription->get_period_index() ) );
+				// Every run lands here until the date is fixed: tell the merchant once, by notice.
+				// Somebody who asked for the renewal now still gets an answer in the history.
+				if ( ! $this->stalls->flag( $subscription_id ) && ! $even_if_not_due ) {
+					return;
+				}
+
+				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Renewal skipped: the next payment date is the start of period %d, which is paid but not the latest (%d). Set the next payment date to the end of the latest paid period.', $claimed->period_index, $subscription->get_period_index() ) );
 				return;
 			}
 
@@ -189,6 +196,8 @@ class Renewal_Processor {
 			$this->advance( $subscription, $claimed );
 			return;
 		}
+
+		$this->stalls->clear( $subscription_id );
 
 		// 2c. Claim the slot. Losing this insert means another worker already has it.
 		$slot = $this->slots->claim_next( $subscription_id, $covers_from, $covers_from, $covers_to );
@@ -1121,7 +1130,7 @@ class Renewal_Processor {
 		}
 
 		// Releasing the mandate from a staging clone would stop the live site's agreement.
-		if ( ! $this->is_billing_site( $subscription ) ) {
+		if ( ! self::is_billing_site( $subscription ) ) {
 			return;
 		}
 
@@ -1306,7 +1315,7 @@ class Renewal_Processor {
 	/**
 	 * A cloned staging site inherits every subscription and will happily bill real people.
 	 */
-	private function is_billing_site( Subscription $subscription ): bool {
+	public static function is_billing_site( Subscription $subscription ): bool {
 		$origin = (string) $subscription->get_meta( '_submex_site_url' );
 
 		return '' === $origin || get_option( 'siteurl' ) === $origin;

@@ -11,6 +11,7 @@ use Submex\Billing\Renewal_Order_Factory;
 use Submex\Billing\Renewal_Processor;
 use Submex\Billing\Renewal_Scheduler;
 use Submex\Billing\Line_Tax_Class_Restore;
+use Submex\Billing\Renewal_Stall_Notice;
 use Submex\Billing\Renewal_Tax_Repair;
 use Submex\Billing\Unresolved_Charges;
 use Submex\Data\Activity_Repository;
@@ -137,13 +138,17 @@ final class Plugin {
 		$this->services['tax_class_restore'] = new Line_Tax_Class_Restore( $this->services['activity'] );
 		$this->services['tax_class_restore']->register();
 
+		$this->services['renewal_stalls'] = new Renewal_Stall_Notice( $this->services['charge_slots'], $this->services['gateways'] );
+		$this->services['renewal_stalls']->register();
+
 		$this->services['processor'] = new Renewal_Processor(
 			$this->services['charge_slots'],
 			$this->services['activity'],
 			$this->services['gateways'],
 			$this->services['order_factory'],
 			$this->services['scheduler'],
-			$this->services['lock']
+			$this->services['lock'],
+			$this->services['renewal_stalls']
 		);
 		$this->services['processor']->register();
 

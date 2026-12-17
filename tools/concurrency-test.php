@@ -130,7 +130,7 @@ function processor(): Submex\Billing\Renewal_Processor {
 		public function release( int $subscription_id ): void {}
 	};
 
-	return new Submex\Billing\Renewal_Processor( $dep( 'slots' ), $dep( 'activity' ), $dep( 'gateways' ), $dep( 'orders' ), $dep( 'scheduler' ), $open );
+	return new Submex\Billing\Renewal_Processor( $dep( 'slots' ), $dep( 'activity' ), $dep( 'gateways' ), $dep( 'orders' ), $dep( 'scheduler' ), $open, $dep( 'stalls' ) );
 }
 
 function without_lock(): bool {

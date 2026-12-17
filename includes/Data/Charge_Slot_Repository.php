@@ -333,6 +333,24 @@ class Charge_Slot_Repository {
 	}
 
 	/**
+	 * The paid slot whose period ends last. Not always the highest index: a date set back by hand
+	 * is charged as a new index that covers old dates.
+	 */
+	public function last_paid( int $subscription_id ): ?object {
+		global $wpdb;
+
+		return $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT * FROM {$wpdb->prefix}submex_charge_slot
+				 WHERE subscription_id = %d AND state = %s
+				 ORDER BY covers_to_gmt DESC, period_index DESC LIMIT 1",
+				$subscription_id,
+				self::STATE_PAID
+			)
+		) ?: null;
+	}
+
+	/**
 	 * Whether a lower, live slot starts on exactly the same date: the same period claimed
 	 * again by a worker that read the due date before the winner moved it on. A worker only
 	 * gets a higher index after the lower one was written, so it always sees it. A date with
