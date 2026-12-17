@@ -32,6 +32,9 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 	/** On a renewal order: the confirmation link taken off while that session's payment clears. */
 	private const META_LINK = '_submex_stripe_link';
 
+	/** On a renewal order: the Checkout session it was failed over while waiting for it; only its money counts from then on. */
+	private const META_CLOSED = '_submex_stripe_closed';
+
 	public function __construct( private readonly Stripe_Client $client ) {
 		$this->id                 = self::ID;
 		$this->method_title       = __( 'Stripe Subscriptions (Submex)', 'submex' );
@@ -124,6 +127,21 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 			return array( 'result' => 'failure' );
 		}
 
+		$earlier = 'submex_renewal' === $order->get_created_via() ? $this->earlier_payment( $order ) : '';
+
+		if ( 'paid' === $earlier ) {
+			return array(
+				'result'   => 'success',
+				'redirect' => $this->get_return_url( $order ),
+			);
+		}
+
+		if ( 'wait' === $earlier ) {
+			wc_add_notice( __( 'An earlier payment for this renewal may still be on its way from your bank, so we did not start another. Please check back later.', 'submex' ), 'error' );
+
+			return array( 'result' => 'failure' );
+		}
+
 		$response = $this->client->post( '/v1/checkout/sessions', $this->session_args( $order ) );
 
 		if ( ! $response['ok'] || empty( $response['body']['url'] ) ) {
@@ -147,6 +165,35 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 			'result'   => 'success',
 			'redirect' => (string) $response['body']['url'],
 		);
+	}
+
+	/**
+	 * What became of the payment a renewal's last session took. Only the latest session is ever looked at,
+	 * so a new one would hide a debit still clearing, and the renewal would be collected twice.
+	 *
+	 * @return string paid (now settled), wait (it may still arrive) or '' (nothing to wait for).
+	 */
+	private function earlier_payment( \WC_Order $order ): string {
+		$session_id = (string) $order->get_meta( '_submex_stripe_session' );
+
+		if ( '' === $session_id ) {
+			return '';
+		}
+
+		$session = $this->client->get( '/v1/checkout/sessions/' . rawurlencode( $session_id ) . '?expand[]=payment_intent' );
+
+		if ( ! $session['ok'] ) {
+			return 404 === $session['status'] ? '' : 'wait';
+		}
+
+		if ( $this->session_is_settled( (array) $session['body'] ) ) {
+			$this->complete_from_session( $order );
+			return $order->is_paid() ? 'paid' : 'wait';
+		}
+
+		$intent = $session['body']['payment_intent'] ?? null;
+
+		return is_array( $intent ) && 'processing' === ( $intent['status'] ?? '' ) ? 'wait' : '';
 	}
 
 	/**
@@ -290,7 +337,7 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 	 * @param array<string, mixed> $body The session with its payment intent expanded; empty when Stripe could not be asked.
 	 */
 	private function await_renewal_payment( \WC_Order $order, string $session_id, array $body ): void {
-		if ( ! $order->has_status( array( 'pending', 'failed', 'on-hold' ) ) ) {
+		if ( ! $order->has_status( array( 'pending', 'failed', 'on-hold' ) ) || $session_id === (string) $order->get_meta( self::META_CLOSED ) ) {
 			return;
 		}
 
@@ -315,6 +362,29 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 		}
 
 		$order->update_status( 'on-hold', __( 'Waiting for Stripe to confirm the payment.', 'submex' ) );
+	}
+
+	/**
+	 * Something else failed the order while it waited for a session: the store, or its "It wasn't paid".
+	 *
+	 * The session neither puts the order back on hold, which would stop the retry, nor fails it later, when it
+	 * may be on hold for the charge that followed. A debit still clearing is not collected twice, because the
+	 * renewal charge looks at the session first.
+	 *
+	 * @param int|string $order_id
+	 */
+	public static function on_failed( $order_id ): void {
+		$order      = wc_get_order( (int) $order_id );
+		$session_id = $order instanceof \WC_Order ? (string) $order->get_meta( self::META_WAITING ) : '';
+
+		if ( '' === $session_id ) {
+			return;
+		}
+
+		$order->update_meta_data( self::META_CLOSED, $session_id );
+		$order->delete_meta_data( self::META_WAITING );
+		$order->delete_meta_data( self::META_LINK );
+		$order->save();
 	}
 
 	private function fail_awaited_payment( \WC_Order $order, string $session_id ): void {

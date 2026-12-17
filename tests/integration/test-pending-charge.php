@@ -432,6 +432,126 @@ $before           = $harness->charges;
 $processor->process( $id );
 $check( 'nor one paid on its pay page after being asked to confirm', $before === $harness->charges && Charge_Slot_Repository::STATE_CHARGING === $slot_state( $id, $period ), array( $harness->charges - $before, $slot_state( $id, $period ) ) );
 
+// A person who checked the provider says the clearing payment will never arrive.
+list( $id, $period, $order_id ) = $clearing( 'clearing-notpaid@example.test' );
+$harness->verdict = null;
+$harness->next    = 'success';
+$before           = $harness->charges;
+$processor->process( $id );
+$check( '"It wasn\'t paid" is accepted while a pay-page payment clears', $processor->resolve_unknown( $id, $period, false ) );
+$check( '… and takes its order off hold', 'failed' === wc_get_order( $order_id )->get_status(), wc_get_order( $order_id )->get_status() );
+$processor->process( $id );
+$check( '… so the next run charges, once', $before + 1 === $harness->charges && Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ), array( $harness->charges - $before, $slot_state( $id, $period ) ) );
+
+// Asked to confirm, the customer did, and that payment is clearing: the gateway took the link off and the subscription is on hold.
+$confirmed = function ( string $email ) use ( $clearing, $processor, $harness ): array {
+	list( $id, $period, $order_id ) = $clearing( $email );
+	wc_get_order( $order_id )->update_status( 'pending' );
+	$harness->verdict = Charge_Result::requires_action( 'https://bank.example.test/confirm', 'pi_3ds' );
+	$processor->process( $id );
+	$order = wc_get_order( $order_id );
+	$order->delete_meta_data( '_submex_action_url' );
+	$order->save();
+	if ( 'on-hold' !== $order->get_status() || Subscription_Status::OnHold !== wc_get_order( $id )->get_status_enum() ) {
+		submex_test_abort( 'a confirmation that is clearing did not leave the order and subscription on hold' );
+	}
+	$harness->verdict = null;
+	$harness->next    = 'success';
+	return array( $id, $period, $order_id );
+};
+list( $id, $period, $order_id ) = $confirmed( 'clearing-3ds@example.test' );
+$key    = $slots->idempotency_key( $slots->find( $id, $period ) );
+$before = $harness->charges;
+$check( '"It wasn\'t paid" is accepted for a confirmed payment that is clearing', $processor->resolve_unknown( $id, $period, false ) );
+$order = wc_get_order( $order_id );
+$check( '… the order fails, and the customer can pay it', 'failed' === $order->get_status() && $order->needs_payment(), $order->get_status() );
+$check( '… it counts as a failed renewal, once, so retries can start', 1 === $count( 'submex_renewal_failed', $id ), $count( 'submex_renewal_failed', $id ) );
+$check( '… the subscription stays on hold and nothing is charged yet', Subscription_Status::OnHold === wc_get_order( $id )->get_status_enum() && $before === $harness->charges, array( wc_get_order( $id )->get_status(), $harness->charges - $before ) );
+$retry = function ( int $id ) use ( $processor ): void {
+	$s = wc_get_order( $id );
+	$s->transition_to( Subscription_Status::Active, 'Retrying, as the harness.' );
+	$s->save();
+	$processor->process( $id );
+};
+$retry( $id );
+$check( '… and a retry charges it, once, under the same key', $before + 1 === $harness->charges && $key === end( $harness->keys ) && Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ), array( $harness->charges - $before, $slot_state( $id, $period ) ) );
+
+list( $id, $period, $order_id ) = $confirmed( 'clearing-3ds-wrong@example.test' );
+$before = $harness->charges;
+$processor->resolve_unknown( $id, $period, false );
+$harness->verdict = Charge_Result::success( 'ch_after_all' );
+$retry( $id );
+$check( 'if the gateway finds the payment after all, the retry records it instead of charging', $before === $harness->charges && Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ), array( $harness->charges - $before, $slot_state( $id, $period ) ) );
+$harness->verdict = null;
+
+list( $id, $period, $order_id ) = $confirmed( 'clearing-3ds-late@example.test' );
+$before = $harness->charges;
+$processor->resolve_unknown( $id, $period, false );
+wc_get_order( $order_id )->payment_complete( 'PM_late' );
+$check( 'if it clears before any retry, it settles the renewal', $before === $harness->charges && Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ) && Subscription_Status::Active === wc_get_order( $id )->get_status_enum(), array( $slot_state( $id, $period ), wc_get_order( $id )->get_status() ) );
+
+// Paid while something else held the lock: its settlement is only queued when the merchant clicks.
+list( $id, $period, $order_id ) = $confirmed( 'clearing-3ds-queued@example.test' );
+$lock->acquire( $id );
+wc_get_order( $order_id )->payment_complete( 'PM_queued' );
+$lock->release( $id );
+$check( 'an order already paid cannot be marked not paid', ! $processor->resolve_unknown( $id, $period, false ) && wc_get_order( $order_id )->is_paid(), wc_get_order( $order_id )->get_status() );
+$check( '… its payment settles the renewal instead, with no decline', Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ) && 0 === $count( 'submex_renewal_failed', $id ), array( $slot_state( $id, $period ), $count( 'submex_renewal_failed', $id ) ) );
+as_unschedule_all_actions( Renewal_Processor::ACTION_SETTLE, array( 'order_id' => $order_id ) );
+
+// Paid in the middle of the click, just as the slot is released.
+foreach ( array( 'confirmed' => $confirmed, 'unanswered' => $clearing ) as $what => $start ) {
+	list( $id, $period, $order_id ) = $start( "clearing-race-{$what}@example.test" );
+	$paid_meanwhile = false;
+	$race           = static function ( $sql ) use ( &$paid_meanwhile, $order_id, $wpdb ) {
+		if ( ! $paid_meanwhile && str_contains( $sql, "UPDATE {$wpdb->prefix}submex_charge_slot SET state = 'failed'" ) ) {
+			$paid_meanwhile = true;
+			wc_get_order( $order_id )->payment_complete( 'PM_race' );
+		}
+		return $sql;
+	};
+	add_filter( 'query', $race );
+	$processor->resolve_unknown( $id, $period, false );
+	remove_filter( 'query', $race );
+	$check( "a payment that lands during the click is kept ({$what})", $paid_meanwhile && wc_get_order( $order_id )->is_paid() && Charge_Slot_Repository::STATE_PAID === $slot_state( $id, $period ), array( $paid_meanwhile, wc_get_order( $order_id )->get_status(), $slot_state( $id, $period ) ) );
+	as_unschedule_all_actions( Renewal_Processor::ACTION_SETTLE, array( 'order_id' => $order_id ) );
+}
+
+// Released once, then paid again on the pay page and listed again before any retry.
+list( $id, $period, $order_id ) = $confirmed( 'clearing-3ds-twice@example.test' );
+$processor->resolve_unknown( $id, $period, false );
+wc_get_order( $order_id )->update_status( 'on-hold', 'Paid on the pay page again.' );
+$slots->start_charging( (int) $slots->find( $id, $period )->id, Charge_Slot_Repository::STATE_FAILED );
+$processor->resolve_unknown( $id, $period, false );
+$check( 'marked not paid twice, it is declined once', 1 === $count( 'submex_renewal_failed', $id ) && 'failed' === wc_get_order( $order_id )->get_status(), $count( 'submex_renewal_failed', $id ) );
+
+// Nothing may start the retries, or email the customer, of a subscription whose billing is on hold.
+list( $id, $period, $order_id ) = $confirmed( 'clearing-3ds-held@example.test' );
+\Submex\Billing\Billing_Hold::hold( wc_get_order( $id ), 'harness' );
+$check( 'a billing hold refuses it', ! $processor->resolve_unknown( $id, $period, false ) && 0 === $count( 'submex_renewal_failed', $id ) && Charge_Slot_Repository::STATE_CHARGING === $slot_state( $id, $period ), $slot_state( $id, $period ) );
+\Submex\Billing\Billing_Hold::release( wc_get_order( $id ) );
+
+// Paid early: the charge is not brought forward without the customer asking.
+list( $id, $period, $order_id ) = $clearing( 'clearing-early-notpaid@example.test', 5 * DAY_IN_SECONDS );
+$free->get( 'scheduler' )->unschedule( $id );
+$processor->resolve_unknown( $id, $period, false );
+$next = as_next_scheduled_action( 'submex_scheduled_renewal', array( 'subscription_id' => $id ), 'submex' );
+$check( 'an early payment marked not paid is charged on its due date, not now', 'failed' === wc_get_order( $order_id )->get_status() && is_int( $next ) && $next > time() + 4 * DAY_IN_SECONDS, $next );
+
+// The merchant is told there are two payments to look for.
+list( $id, $period, $order_id ) = $clearing( 'clearing-warned@example.test' );
+$wpdb->update( $wpdb->prefix . 'submex_charge_slot', array( 'sent_gmt' => gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS ) ), array( 'subscription_id' => $id ) );
+ob_start();
+$free->get( 'unresolved_charges' )->render_list();
+$rows = array_values( array_filter( explode( '<tr>', (string) ob_get_clean() ), static fn( $r ) => str_contains( $r, "subscription={$id}" ) ) );
+$check( 'the list warns that a pay-page payment may still be clearing', 1 === count( $rows ) && 2 === substr_count( $rows[0], 'may still be clearing' ), $rows );
+
+// Declined before, then paid on the pay page and listed by an extension, which moves the failed slot back to charging.
+list( $id, $period, $order_id ) = $confirmed( 'clearing-relisted@example.test' );
+$slots->mark_failed( (int) $slots->find( $id, $period )->id );
+$slots->start_charging( (int) $slots->find( $id, $period )->id, Charge_Slot_Repository::STATE_FAILED );
+$check( 'a renewal that was already declined is not declined twice', $processor->resolve_unknown( $id, $period, false ) && 0 === $count( 'submex_renewal_failed', $id ) && 'failed' === wc_get_order( $order_id )->get_status(), array( $count( 'submex_renewal_failed', $id ), wc_get_order( $order_id )->get_status() ) );
+
 // Claimed, then cut off before the charge was sent; the customer paid the order it left.
 $s12   = $make( 'clearing-claimed@example.test' );
 $from  = new DateTimeImmutable( $s12->get_next_payment(), new DateTimeZone( 'UTC' ) );

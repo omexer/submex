@@ -411,7 +411,8 @@ class Renewal_Processor {
 	 *
 	 * Paid: recorded exactly as if the gateway had said so, without contacting it. Not paid:
 	 * the attempt is released under the same idempotency key and a run is queued, which
-	 * retries the live slot and refuses a superseded one as usual.
+	 * retries the live slot and refuses a superseded one as usual. An order on hold for a
+	 * pay-page payment fails; if the customer had been asked to confirm, that counts as a decline.
 	 *
 	 * @return bool False when the slot is no longer charging (settled meanwhile) or a run holds the lock.
 	 */
@@ -434,6 +435,12 @@ class Renewal_Processor {
 			$order = $slot->renewal_order_id ? wc_get_order( (int) $slot->renewal_order_id ) : null;
 
 			if ( ! $paid ) {
+				// Paid, with its settlement waiting for the lock: failing it would charge the renewal again.
+				if ( $order instanceof \WC_Order && $order->is_paid() ) {
+					$this->settle( $subscription, $order, $slot );
+					return false;
+				}
+
 				$status = $subscription->get_status_enum();
 
 				// Not renewing any more: there is nothing to send again, and its order must not stay payable.
@@ -453,7 +460,29 @@ class Renewal_Processor {
 					$this->slots->attach_order( (int) $slot->id, $order->get_id() );
 				}
 
+				// Already declined: released before and listed again, or failed and set charging again by an extension
+				// (a later attempt with no send time).
+				$declined = str_starts_with( (string) $order->get_meta( self::META_RELEASED_KEY ), $this->slots->idempotency_key( $slot ) . '|' )
+					|| ( (int) $slot->attempt_group > 0 && ! Charge_Slot_Repository::was_sent( $slot ) );
+
+				// Held since its customer was asked to confirm, so no run takes it up: only a decline starts the retries.
+				$decline = Subscription_Status::OnHold === $status && $order->meta_exists( self::META_ACTION_REFERENCE ) && ! $declined;
+
+				// As when a confirmation lapses: nothing may be declined, or the customer emailed, meanwhile.
+				if ( $decline && Billing_Hold::is_held( $subscription_id ) ) {
+					return false;
+				}
+
 				if ( ! $this->slots->release_charging( (int) $slot->id ) ) {
+					return false;
+				}
+
+				// Read again: a payment that has just landed must not be overwritten.
+				$reread = wc_get_order( $order->get_id() );
+				$order  = $reread instanceof \WC_Order ? $reread : $order;
+
+				if ( $order->is_paid() ) {
+					$this->settle( $subscription, $order, $slot );
 					return false;
 				}
 
@@ -462,7 +491,24 @@ class Renewal_Processor {
 
 				$this->activity->log( $subscription_id, Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'Charge for period %d marked not paid by %s; the next run asks the gateway once more, then sends it again under the same idempotency key.', $slot->period_index, $who ) );
 				$this->scheduler->forget_unknown_retries( $subscription );
-				$this->scheduler->schedule_at( $subscription_id, time() );
+
+				if ( $decline ) {
+					$this->decline( $subscription, $order, Charge_Result::soft_decline( 'not_paid', 'The store found no payment for this renewal at the payment provider.' ) );
+					return true;
+				}
+
+				// A run passes over a failed slot whose order is on hold for a pay-page payment.
+				if ( $order->has_status( 'on-hold' ) ) {
+					$order->update_status( 'failed', __( 'Marked not paid: no payment for this renewal was found at the payment provider.', 'submex' ) );
+				}
+
+				// Paying early is the customer's choice; charging them waits for the due date.
+				if ( $this->is_early( $subscription ) ) {
+					$this->scheduler->schedule_next( $subscription );
+				} else {
+					$this->scheduler->schedule_at( $subscription_id, time() );
+				}
+
 				return true;
 			}
 
