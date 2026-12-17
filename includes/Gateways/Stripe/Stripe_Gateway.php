@@ -29,6 +29,9 @@ class Stripe_Gateway implements Recurring_Gateway {
 	public const META_CUSTOMER = '_submex_stripe_customer';
 	public const META_METHOD   = '_submex_stripe_payment_method';
 
+	/** On a renewal order: the customer its last automatic charge was sent for. */
+	public const META_CHARGED = '_submex_stripe_charged_customer';
+
 	public const ACTION_CHECK_INTENT = 'submex_stripe_check_intent';
 
 	public const OPTION_KEY_REJECTED = 'submex_stripe_key_rejected';
@@ -94,14 +97,23 @@ class Stripe_Gateway implements Recurring_Gateway {
 	 * makes SCA exemptions apply. Without it European cards challenge on every renewal.
 	 */
 	public function charge_renewal( Subscription $subscription, \WC_Order $renewal, string $idempotency_key ): Charge_Result {
-		$paid = $this->paid_on_pay_page( $subscription, $renewal );
+		// Read first: paying on the pay page can replace it.
+		$customer = (string) $subscription->get_meta( self::META_CUSTOMER );
+		$paid     = $this->paid_on_pay_page( $subscription, $renewal );
 
 		if ( $paid ) {
+			$slots = \Submex\Plugin::instance()->get( 'charge_slots' );
+			$slot  = $slots instanceof \Submex\Data\Charge_Slot_Repository ? $slots->latest_unsettled( $subscription->get_id() ) : null;
+
+			// This key went to Stripe in an earlier run, got no answer, and Stripe's search may only have been behind.
+			if ( ( $paid->is_success() || $paid->is_pending() ) && $slot && (int) $slot->renewal_order_id === $renewal->get_id() && \Submex\Data\Charge_Slot_Repository::was_sent( $slot ) && strtotime( $slot->sent_gmt . ' UTC' ) < time() - MINUTE_IN_SECONDS ) {
+				Stripe_Checkout_Gateway::watch_charge( $renewal, $idempotency_key, (string) $paid->reference, $customer );
+			}
+
 			return $paid;
 		}
 
-		$customer = (string) $subscription->get_meta( self::META_CUSTOMER );
-		$method   = (string) $subscription->get_meta( self::META_METHOD );
+		$method = (string) $subscription->get_meta( self::META_METHOD );
 
 		if ( '' === $customer || '' === $method ) {
 			$problem = $this->recover_mandate( $subscription );
@@ -113,6 +125,10 @@ class Stripe_Gateway implements Recurring_Gateway {
 			$customer = (string) $subscription->get_meta( self::META_CUSTOMER );
 			$method   = (string) $subscription->get_meta( self::META_METHOD );
 		}
+
+		// Kept in case no answer comes: the subscription's customer can change before anybody looks for the charge.
+		$renewal->update_meta_data( self::META_CHARGED, $customer );
+		$renewal->save_meta_data();
 
 		$response = $this->client->post(
 			'/v1/payment_intents',
@@ -174,6 +190,71 @@ class Stripe_Gateway implements Recurring_Gateway {
 		}
 
 		return $this->reconcile_legacy( $subscription );
+	}
+
+	/**
+	 * What became of the automatic charge sent under this key, for a renewal paid some other way since.
+	 * Unlike reconcile() it starts nothing: the renewal is settled, and only the money is in question.
+	 *
+	 * @param string $customer The customer it was sent for, to look through when Stripe has no search (accounts in India).
+	 * @param int    $since    Unix time before which it cannot have been sent.
+	 * @return array{0: string, 1: string} landed, clearing, refused, none (Stripe shows no such charge) or unknown; and its reference.
+	 */
+	public function charge_sent_as( string $idempotency_key, string $customer, int $since ): array {
+		$search  = $this->client->get(
+			'/v1/payment_intents/search?query=' . rawurlencode( sprintf( 'metadata["submex_key"]:"%s"', $idempotency_key ) ) . '&limit=5'
+		);
+		$intents = $search['ok'] ? ( $search['body']['data'] ?? null ) : $this->customer_intents( $customer, $since );
+
+		if ( ! is_array( $intents ) ) {
+			return array( 'unknown', '' );
+		}
+
+		$found = array( 'none', '' );
+
+		foreach ( $intents as $intent ) {
+			if ( ! $search['ok'] && ( $intent['metadata']['submex_key'] ?? '' ) !== $idempotency_key ) {
+				continue;
+			}
+
+			$status = (string) ( $intent['status'] ?? '' );
+
+			if ( 'succeeded' === $status ) {
+				return array( 'landed', (string) ( $intent['id'] ?? '' ) );
+			}
+
+			if ( 'processing' === $status || 'none' === $found[0] ) {
+				$found = array( 'processing' === $status ? 'clearing' : 'refused', (string) ( $intent['id'] ?? '' ) );
+			}
+		}
+
+		return $found;
+	}
+
+	/**
+	 * @return array<int, array<string, mixed>>|null Null when Stripe could not list them all.
+	 */
+	private function customer_intents( string $customer, int $since ): ?array {
+		$all   = array();
+		$after = '';
+
+		for ( $page = 0; '' !== $customer && $page < 5; $page++ ) {
+			$list = $this->client->get( '/v1/payment_intents?customer=' . rawurlencode( $customer ) . '&created[gte]=' . $since . '&limit=100' . ( '' !== $after ? '&starting_after=' . rawurlencode( $after ) : '' ) );
+			$data = $list['ok'] ? ( $list['body']['data'] ?? null ) : null;
+
+			if ( ! is_array( $data ) ) {
+				return null;
+			}
+
+			$all   = array_merge( $all, array_values( $data ) );
+			$after = $data ? (string) ( end( $data )['id'] ?? '' ) : '';
+
+			if ( empty( $list['body']['has_more'] ) || '' === $after ) {
+				return $all;
+			}
+		}
+
+		return null;
 	}
 
 	/**

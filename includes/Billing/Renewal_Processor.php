@@ -43,6 +43,9 @@ class Renewal_Processor {
 	/** On a renewal order: the payment reference it already carried when its customer was asked to confirm. */
 	private const META_ACTION_REFERENCE = '_submex_action_reference';
 
+	/** On a renewal order: the idempotency key of the charge the customer was asked to confirm, so it took nothing. */
+	public const META_ACTION_KEY = '_submex_action_key';
+
 	/** How many times a released charge's lookup may fail to answer before it is sent anyway. */
 	private const RELEASED_LOOKUPS = 3;
 
@@ -920,6 +923,12 @@ class Renewal_Processor {
 			)
 		);
 
+		// May have been sent again since the customer was asked to confirm, so it is no longer known to have taken nothing.
+		if ( ( $result->is_pending() || $result->is_transient() ) && $order->meta_exists( self::META_ACTION_KEY ) ) {
+			$order->delete_meta_data( self::META_ACTION_KEY );
+			$order->save_meta_data();
+		}
+
 		// Paying early: the period is already paid for, so nothing below may hold it or start dunning.
 		$early = $this->is_early( $subscription );
 
@@ -945,6 +954,7 @@ class Renewal_Processor {
 			$order->update_status( 'on-hold', __( 'Awaiting customer authentication.', 'submex' ) );
 			$order->update_meta_data( '_submex_action_url', $result->action_url );
 			$order->update_meta_data( self::META_ACTION_REFERENCE, (string) $order->get_transaction_id() );
+			$order->update_meta_data( self::META_ACTION_KEY, $this->slots->idempotency_key( $slot ) );
 			$order->save();
 
 			if ( ! $early ) {

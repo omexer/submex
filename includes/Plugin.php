@@ -12,6 +12,7 @@ use Submex\Billing\Renewal_Processor;
 use Submex\Billing\Renewal_Scheduler;
 use Submex\Billing\Line_Tax_Class_Restore;
 use Submex\Billing\Renewal_Tax_Repair;
+use Submex\Billing\Second_Payments;
 use Submex\Billing\Unresolved_Charges;
 use Submex\Data\Activity_Repository;
 use Submex\Data\Charge_Slot_Repository;
@@ -147,7 +148,10 @@ final class Plugin {
 		);
 		$this->services['processor']->register();
 
-		$this->services['unresolved_charges'] = new Unresolved_Charges( $this->services['charge_slots'], $this->services['processor'] );
+		$this->services['second_payments'] = new Second_Payments();
+		$this->services['second_payments']->register();
+
+		$this->services['unresolved_charges'] = new Unresolved_Charges( $this->services['charge_slots'], $this->services['processor'], $this->services['second_payments'] );
 		$this->services['unresolved_charges']->register();
 
 		$this->services['stats'] = new Stats();
@@ -239,6 +243,7 @@ final class Plugin {
 
 			add_action( Stripe_Gateway::ACTION_CHECK_INTENT, fn( $order_id, $intent_id ) => ( new Stripe_Gateway( $this->services['stripe_client'] ) )->check_intent( $order_id, $intent_id ), 10, 2 );
 			add_action( Stripe_Checkout_Gateway::ACTION_CHECK_SESSION, fn( $order_id ) => ( new Stripe_Checkout_Gateway( $this->services['stripe_client'] ) )->check_session( $order_id ) );
+			add_action( Stripe_Checkout_Gateway::ACTION_CHECK_CHARGE, fn( $order_id, $key, $reference, $since ) => ( new Stripe_Checkout_Gateway( $this->services['stripe_client'] ) )->check_charge( $order_id, $key, $reference, $since ), 10, 4 );
 			add_action( 'woocommerce_order_status_failed', array( Stripe_Checkout_Gateway::class, 'on_failed' ) );
 
 			add_filter(

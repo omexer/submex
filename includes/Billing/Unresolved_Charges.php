@@ -30,7 +30,8 @@ class Unresolved_Charges {
 
 	public function __construct(
 		private readonly Charge_Slot_Repository $slots,
-		private readonly Renewal_Processor $processor
+		private readonly Renewal_Processor $processor,
+		private readonly Second_Payments $second
 	) {}
 
 	public function register(): void {
@@ -159,13 +160,14 @@ class Unresolved_Charges {
 	 */
 	public function render_list(): void {
 		$slots = $this->slots();
+		$twice = $this->second->orders();
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- display only; the action itself was verified.
 		$result = sanitize_key( wp_unslash( $_GET['submex_unresolved'] ?? '' ) );
 		$sub    = absint( $_GET['submex_unresolved_sub'] ?? 0 );
 		$from   = Settings_Page::SLUG === sanitize_key( wp_unslash( $_GET['page'] ?? '' ) ) ? self::FROM_SUBMEX : '';
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
-		if ( ! $slots && '' === $result ) {
+		if ( ! $slots && ! $twice && '' === $result ) {
 			return;
 		}
 
@@ -180,6 +182,10 @@ class Unresolved_Charges {
 			'paid'      => __( 'Subscription #%d: the renewal is recorded as paid.', 'submex' ),
 			/* translators: %d: subscription number */
 			'released'  => __( 'Subscription #%d: the charge is released. The next attempt asks the payment provider once more, then sends it again. If the subscription is on hold, that is its next retry, if it has one; until then the customer can pay the renewal order.', 'submex' ),
+			/* translators: %d: subscription number */
+			'handled'   => __( 'Subscription #%d: the second payment is marked as dealt with.', 'submex' ),
+			/* translators: %d: subscription number */
+			'gone'      => __( 'Subscription #%d: that renewal was already taken off the list.', 'submex' ),
 			/* translators: %d: subscription number */
 			'unchanged' => __( 'Subscription #%d was not changed: its charge was settled meanwhile, or a renewal was running. Check the list again.', 'submex' ),
 		);
@@ -223,6 +229,10 @@ class Unresolved_Charges {
 			}
 
 			echo '</tbody></table>';
+		}
+
+		if ( $twice ) {
+			$this->second->render( $twice, $from );
 		}
 
 		echo '</td></tr>';
