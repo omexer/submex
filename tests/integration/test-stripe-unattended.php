@@ -251,6 +251,61 @@ $stripe->routes = $session( 'canceled' );
 $check_session( $id );
 $check( 'a second debit that fails does not leave the order on hold either', 'on-hold' === $held && 'failed' === wc_get_order( $id )->get_status(), array( $held, wc_get_order( $id )->get_status() ) );
 
+// The store says neither was paid, while Stripe still has the debit in hand.
+$not_paid = static function ( Subscription $s ) use ( $slot ): bool {
+	return \Submex\Plugin::instance()->get( 'processor' )->resolve_unknown( $s->get_id(), (int) $slot( $s )->period_index, false );
+};
+foreach ( array( 'got no answer' => $err( 500, 'api_error' ), 'needed confirming' => $err( 402, 'authentication_required' ) ) as $what => $first ) {
+	[ $s, $id ]     = $page_pay( $first );
+	$stripe->routes = $session( 'processing' );
+	$returned( $id );
+	$check( "marked not paid after the automatic charge {$what}, the order fails", $not_paid( $s ) && 'failed' === wc_get_order( $id )->get_status(), wc_get_order( $id )->get_status() );
+	$check_session( $id );
+	$check( '… and the session check does not put it back on hold', 'failed' === wc_get_order( $id )->get_status(), wc_get_order( $id )->get_status() );
+	$s = wc_get_order( $s->get_id() );
+	if ( Subscription_Status::OnHold === $s->get_status_enum() ) {
+		$s->transition_to( Subscription_Status::Active, 'Retrying, as the harness.' );
+		$s->save();
+	}
+	$process( $s );
+	$check( '… the next run finds the debit still clearing, so it waits for that instead of charging', 'pending' === ( $slot( $s )->state ?? '' ) && array() === $stripe->sent( 'POST /v1/payment_intents' ), array( $slot( $s )->state ?? null, $stripe->calls ) );
+	as_unschedule_all_actions( Stripe_Gateway::ACTION_CHECK_INTENT, array( 'order_id' => $id, 'intent_id' => 'pi_debit_page' ) );
+}
+
+// The customer pays again while the debit marked not paid is still clearing: a second session would hide it.
+wc_load_cart();
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $session( 'processing' ) + array( 'POST /v1/checkout/sessions' => $ok( array( 'id' => 'cs_second', 'url' => 'https://checkout.stripe.test/second' ) ) );
+$returned( $id );
+$not_paid( $s );
+$pay = static fn( int $id ): array => ( new Stripe_Checkout_Gateway( $stripe ) )->process_payment( $id );
+$out = $pay( $id );
+$check( 'no second payment is started while a debit is clearing', 'failure' === $out['result'] && array() === $stripe->sent( 'POST /v1/checkout/sessions' ) && 'cs_debit' === wc_get_order( $id )->get_meta( '_submex_stripe_session' ), array( $out, wc_get_order( $id )->get_meta( '_submex_stripe_session' ) ) );
+$open           = $stripe->routes;
+$stripe->routes = array( 'GET /v1/checkout/sessions/cs_debit' => $err( 500, 'api_error' ) ) + $open;
+$out            = $pay( $id );
+$check( 'nor while Stripe cannot say', 'failure' === $out['result'] && array() === $stripe->sent( 'POST /v1/checkout/sessions' ), $out );
+$stripe->routes = $session( 'paid' ) + $open;
+$out            = $pay( $id );
+$check( 'one that cleared meanwhile settles the renewal instead', 'success' === $out['result'] && wc_get_order( $id )->is_paid() && 'paid' === ( $slot( $s )->state ?? '' ) && array() === $stripe->sent( 'POST /v1/checkout/sessions' ), array( $out, wc_get_order( $id )->get_status() ) );
+
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $session( 'canceled' ) + $open;
+$out            = $pay( $id );
+$check( 'once the bank refuses it, the customer can pay again', 'success' === $out['result'] && 'cs_second' === wc_get_order( $id )->get_meta( '_submex_stripe_session' ), $out );
+wc_clear_notices();
+
+// Marked not paid, refused by the bank, then charged again: the closed session must not fail the new charge.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $session( 'processing' );
+$returned( $id );
+$not_paid( $s );
+$stripe->routes = array( 'POST /v1/payment_intents' => $ok( array( 'id' => 'pi_new_debit', 'status' => 'processing' ) ) ) + $session( 'canceled' );
+$process( $s );
+$check_session( $id );
+$check( 'the refused session does not fail the charge that replaced it', 'on-hold' === wc_get_order( $id )->get_status() && 'pending' === ( $slot( $s )->state ?? '' ), array( wc_get_order( $id )->get_status(), $slot( $s )->state ?? null ) );
+as_unschedule_all_actions( Stripe_Gateway::ACTION_CHECK_INTENT, array( 'order_id' => $id, 'intent_id' => 'pi_new_debit' ) );
+
 // Paying early: the current period is paid for, so a refused debit must not hold the subscription.
 $s = $subscribe();
 $s->set_next_payment( gmdate( 'Y-m-d H:i:s', time() + 10 * DAY_IN_SECONDS ) );

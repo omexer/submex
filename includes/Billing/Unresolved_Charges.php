@@ -179,7 +179,7 @@ class Unresolved_Charges {
 			/* translators: %d: subscription number */
 			'paid'      => __( 'Subscription #%d: the renewal is recorded as paid.', 'submex' ),
 			/* translators: %d: subscription number */
-			'released'  => __( 'Subscription #%d: the charge is released. The next run asks the payment provider once more, then sends it again.', 'submex' ),
+			'released'  => __( 'Subscription #%d: the charge is released. The next attempt asks the payment provider once more, then sends it again. If the subscription is on hold, that is its next retry, if it has one; until then the customer can pay the renewal order.', 'submex' ),
 			/* translators: %d: subscription number */
 			'unchanged' => __( 'Subscription #%d was not changed: its charge was settled meanwhile, or a renewal was running. Check the list again.', 'submex' ),
 		);
@@ -200,17 +200,24 @@ class Unresolved_Charges {
 
 			foreach ( $slots as $slot ) {
 				$subscription = wc_get_order( (int) $slot->subscription_id );
+				$order        = $slot->renewal_order_id ? wc_get_order( (int) $slot->renewal_order_id ) : null;
+
+				// Listed with its order on hold: the customer has paid on the pay page, or confirmed, and it has not arrived.
+				$clearing = $order instanceof \WC_Order && $order->has_status( 'on-hold' )
+					? __( 'The customer also paid this renewal on its pay page, and that payment may still be clearing. Choose "It wasn\'t paid" only if the provider shows neither payment as paid or pending.', 'submex' )
+					: '';
 
 				printf(
-					'<tr><td>%s</td><td>%s</td><td>%s</td><td><a class="button" href="%s" onclick="return confirm(%s)">%s</a> <a class="button" href="%s" onclick="return confirm(%s)">%s</a></td></tr>',
+					'<tr><td>%s%s</td><td>%s</td><td>%s</td><td><a class="button" href="%s" onclick="return confirm(%s)">%s</a> <a class="button" href="%s" onclick="return confirm(%s)">%s</a></td></tr>',
 					wp_kses( self::item( $slot ), array( 'a' => array( 'href' => true ) ) ),
+					'' !== $clearing ? '<br><strong>' . esc_html( $clearing ) . '</strong>' : '',
 					esc_html( $subscription instanceof \WC_Order ? (string) $subscription->get_billing_email() : '' ),
 					esc_html( Charge_Slot_Repository::sent_since( $slot ) . ' UTC' ),
 					esc_url( self::url( $slot, true, $from ) ),
 					esc_attr( (string) wp_json_encode( __( 'Record this renewal as paid? Do this only if you found the payment at the payment provider. Submex will not charge it again.', 'submex' ) ) ),
 					esc_html__( 'It was paid', 'submex' ),
 					esc_url( self::url( $slot, false, $from ) ),
-					esc_attr( (string) wp_json_encode( __( 'Record that this charge was not paid? Submex will ask the payment provider once more and then charge it again. If the payment did go through, the customer may be charged twice.', 'submex' ) ) ),
+					esc_attr( (string) wp_json_encode( __( 'Record that this charge was not paid? Submex will ask the payment provider once more and then charge it again. If the payment did go through, the customer may be charged twice.', 'submex' ) . ( '' !== $clearing ? ' ' . $clearing : '' ) ) ),
 					esc_html__( 'It wasn\'t paid', 'submex' )
 				);
 			}

@@ -239,6 +239,7 @@ final class Plugin {
 
 			add_action( Stripe_Gateway::ACTION_CHECK_INTENT, fn( $order_id, $intent_id ) => ( new Stripe_Gateway( $this->services['stripe_client'] ) )->check_intent( $order_id, $intent_id ), 10, 2 );
 			add_action( Stripe_Checkout_Gateway::ACTION_CHECK_SESSION, fn( $order_id ) => ( new Stripe_Checkout_Gateway( $this->services['stripe_client'] ) )->check_session( $order_id ) );
+			add_action( 'woocommerce_order_status_failed', array( Stripe_Checkout_Gateway::class, 'on_failed' ) );
 
 			add_filter(
 				'woocommerce_payment_gateways',
