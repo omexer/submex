@@ -24,6 +24,9 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 
 	public const ID = 'submex_stripe';
 
+	/** On an order paid through another gateway: the Stripe payment it was already told about. */
+	private const META_EXTRA = '_submex_stripe_extra';
+
 	public const ACTION_CHECK_SESSION = 'submex_stripe_check_session';
 
 	/** On a renewal order: the Checkout session it is on hold for, so only that session's failure fails the order. */
@@ -319,7 +322,8 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 
 		// A retry charged it off-session while the customer was at Stripe; the same payment seen again is a revisited return link.
 		if ( $order->is_paid() ) {
-			if ( $order->get_transaction_id() !== $reference ) {
+			// A setup session saves the card and takes no money.
+			if ( 'setup' !== ( $session['body']['mode'] ?? '' ) && $order->get_transaction_id() !== $reference ) {
 				$this->flag_second_capture( $order, $reference );
 			}
 			return;
@@ -518,8 +522,48 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 		return true;
 	}
 
+	/**
+	 * Stripe took a payment for an order that was already paid.
+	 *
+	 * An order the store marked paid has no payment recorded, so this may be the only money it got.
+	 */
 	private function flag_second_capture( \WC_Order $order, string $reference ): void {
-		$message = sprintf( 'Stripe took a second payment (%1$s) for order #%2$s, which was already paid. Refund it in Stripe.', $reference, $order->get_order_number() );
+		// Stripe was asked since the order was read; a renewal run may have recorded its own payment meanwhile.
+		clean_post_cache( $order->get_id() );
+		wp_cache_delete( $order->get_id(), 'orders' );
+		if ( class_exists( '\Automattic\WooCommerce\Caches\OrderCache' ) ) {
+			wc_get_container()->get( \Automattic\WooCommerce\Caches\OrderCache::class )->remove( $order->get_id() );
+		}
+
+		$order    = wc_get_order( $order->get_id() );
+		$recorded = $order instanceof \WC_Order ? (string) $order->get_transaction_id() : $reference;
+
+		if ( $recorded === $reference || $reference === (string) $order->get_meta( self::META_EXTRA ) ) {
+			return;
+		}
+
+		$check = true;
+
+		if ( '' !== $recorded && ! $this->payment_failed( $recorded ) ) {
+			$message = sprintf( 'Stripe took a second payment (%1$s) for order #%2$s, which was already paid. Refund it in Stripe.', $reference, $order->get_order_number() );
+		} else {
+			if ( $this->charge_was_sent( $order ) ) {
+				$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which had been marked paid. An automatic charge was sent for the same renewal, so the customer may have paid twice. Look for both in Stripe, and refund one if both went through.', $reference, $order->get_order_number() );
+			} elseif ( self::ID !== $order->get_payment_method() ) {
+				$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which is marked paid by another method (%3$s). If that payment arrived too, refund one of them.', $reference, $order->get_order_number(), $order->get_payment_method_title() ?: $order->get_payment_method() ?: 'none' );
+			} else {
+				$check   = false;
+				$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which had been marked paid with no successful payment recorded. Refund it only if the customer also paid another way.', $reference, $order->get_order_number() );
+			}
+
+			// Recorded, it can be refunded from the order, and a later payment is seen as the second.
+			if ( self::ID === $order->get_payment_method() ) {
+				$order->set_transaction_id( $reference );
+			} else {
+				$order->update_meta_data( self::META_EXTRA, $reference );
+			}
+			$order->save();
+		}
 
 		$order->add_order_note( $message );
 
@@ -533,10 +577,33 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 				$message,
 				array(
 					'reference' => $reference,
-					'refund'    => true,
+					'refund'    => $check,
 				)
 			);
 		}
+	}
+
+	/**
+	 * Whether the payment an order has recorded never went through: a bank debit leaves its reference behind when it fails.
+	 */
+	private function payment_failed( string $reference ): bool {
+		if ( ! str_starts_with( $reference, 'pi_' ) ) {
+			return false;
+		}
+
+		$intent = $this->client->get( '/v1/payment_intents/' . rawurlencode( $reference ) );
+
+		return $intent['ok'] && in_array( $intent['body']['status'] ?? '', array( 'requires_payment_method', 'canceled' ), true );
+	}
+
+	/**
+	 * Whether an automatic charge for this renewal was sent and not declined: marking the order paid never asks what became of it.
+	 */
+	private function charge_was_sent( \WC_Order $order ): bool {
+		$slots = 'submex_renewal' === $order->get_created_via() ? \Submex\Plugin::instance()->get( 'charge_slots' ) : null;
+		$slot  = $slots instanceof \Submex\Data\Charge_Slot_Repository ? $slots->find( (int) $order->get_meta( '_submex_subscription_id' ), (int) $order->get_meta( '_submex_period_index' ) ) : null;
+
+		return $slot && (int) $slot->renewal_order_id === $order->get_id() && \Submex\Data\Charge_Slot_Repository::was_sent( $slot );
 	}
 
 	/**

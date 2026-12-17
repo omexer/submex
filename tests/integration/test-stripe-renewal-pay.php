@@ -155,6 +155,127 @@ $check( 'a checkout Stripe confirms is paid', wc_get_order( $checkout_order->get
 ( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $checkout_order->get_id() ) );
 $check( 'coming back from Stripe again is not a second capture', 0 === $flags( $first->get_id() ) && ! str_contains( implode( ' | ', wp_list_pluck( wc_get_order_notes( array( 'order_id' => $checkout_order->get_id() ) ), 'content' ) ), 'second payment' ) );
 
+echo "\n4. An order marked paid by hand, then the customer comes back from Stripe\n";
+$said = static fn( int $order_id, int $subscription_id ): string => implode(
+	' | ',
+	array_merge(
+		wp_list_pluck( wc_get_order_notes( array( 'order_id' => $order_id ) ), 'content' ),
+		wp_list_pluck( $free->get( 'activity' )->for_subscription( $subscription_id, 50 ), 'message' )
+	)
+);
+$by_hand = $make( 'stripe-by-hand@example.test' );
+$api->routes = array( 'POST /v1/payment_intents' => array( 'ok' => false, 'status' => 402, 'code' => 'card_declined', 'error' => 'Your card was declined.', 'body' => array( 'error' => array( 'code' => 'card_declined' ) ) ) );
+$processor->process( $by_hand->get_id() );
+$hand_slot  = $slots->find( $by_hand->get_id(), 0 );
+$hand_order = $hand_slot ? wc_get_order( (int) $hand_slot->renewal_order_id ) : null;
+if ( ! $hand_order instanceof WC_Order || $hand_order->is_paid() ) {
+	submex_test_abort( 'the declined renewal left no unpaid order' );
+}
+$hand_id = $hand_order->get_id();
+$hand_order->update_meta_data( '_submex_stripe_session', 'cs_by_hand' );
+$hand_order->save();
+$hand_order->update_status( 'processing' );
+$check( 'the store marks the renewal paid, with no payment recorded', wc_get_order( $hand_id )->is_paid() && '' === wc_get_order( $hand_id )->get_transaction_id() );
+
+$api->routes = $session( 'pi_only_payment' );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $hand_id ) );
+$heard = $said( $hand_id, $by_hand->get_id() );
+$check( 'its only payment is not called a second one to refund', ! str_contains( $heard, 'Refund it in Stripe' ) && ! str_contains( $heard, 'second payment' ), $heard );
+$check( 'the order says which payment Stripe took', 1 === substr_count( implode( ' | ', wp_list_pluck( wc_get_order_notes( array( 'order_id' => $hand_id ) ), 'content' ) ), 'pi_only_payment' ), $heard );
+$check( 'and keeps it, so it can be refunded from the order', 'pi_only_payment' === wc_get_order( $hand_id )->get_transaction_id() );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $hand_id ) );
+$check( 'the return link opened again adds nothing', $heard === $said( $hand_id, $by_hand->get_id() ) );
+$api->routes = $session( 'pi_really_second' );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $hand_id ) );
+$check( 'another payment after that one is flagged for refund', 1 === $flags( $by_hand->get_id() ) && str_contains( $said( $hand_id, $by_hand->get_id() ), 'pi_really_second' ) );
+
+echo "\n5. Marked paid with no payment recorded, but an automatic charge went out too\n";
+$api->routes = array( 'POST /v1/payment_intents' => array( 'ok' => false, 'status' => 0, 'code' => '', 'error' => 'Timed out.', 'body' => null ) );
+$unknown     = array();
+foreach ( array( 'by hand', 'as found at Stripe' ) as $how ) {
+	$s = $make( 'stripe-unknown-' . count( $unknown ) . '@example.test' );
+	$processor->process( $s->get_id() );
+	$sent = $slots->find( $s->get_id(), 0 );
+	$o    = $sent ? wc_get_order( (int) $sent->renewal_order_id ) : null;
+	if ( ! $o instanceof WC_Order || Charge_Slot_Repository::STATE_CHARGING !== $sent->state ) {
+		submex_test_abort( 'the charge with no answer did not stay open' );
+	}
+	$o->update_meta_data( '_submex_stripe_session', 'cs_unknown' );
+	$o->save();
+	$unknown[ $how ] = array( $s, $o->get_id() );
+}
+wc_get_order( $unknown['by hand'][1] )->update_status( 'processing' );
+$GLOBALS['wpdb']->update( $GLOBALS['wpdb']->prefix . 'submex_charge_slot', array( 'sent_gmt' => gmdate( 'Y-m-d H:i:s', time() - 3 * DAY_IN_SECONDS ), 'created_gmt' => gmdate( 'Y-m-d H:i:s', time() - 3 * DAY_IN_SECONDS ) ), array( 'subscription_id' => $unknown['as found at Stripe'][0]->get_id() ) );
+$check( 'the store settles the second one as paid', $processor->resolve_unknown( $unknown['as found at Stripe'][0]->get_id(), 0, true ) );
+foreach ( $unknown as $how => list( $s, $o_id ) ) {
+	$check( "marked paid $how: no payment is recorded", wc_get_order( $o_id )->is_paid() && '' === wc_get_order( $o_id )->get_transaction_id() );
+	$api->routes = $session( 'pi_beside_unknown' );
+	( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $o_id ) );
+	$heard = $said( $o_id, $s->get_id() );
+	$check( "marked paid $how: both payments are to be looked up, and one refunded", str_contains( $heard, 'pi_beside_unknown' ) && str_contains( $heard, 'may have paid twice' ) && ! str_contains( $heard, 'Refund it in Stripe' ), $heard );
+}
+
+echo "\n6. The recorded payment is one that failed\n";
+$debit       = wc_create_order();
+$debit_id    = $debit->get_id();
+$made[]      = $debit_id;
+$debit->set_payment_method( Stripe_Checkout_Gateway::ID );
+$debit->update_meta_data( '_submex_stripe_session', 'cs_after_debit' );
+$debit->set_transaction_id( 'pi_failed_debit' );
+$debit->save();
+$debit->update_status( 'processing' );
+$intent      = static fn( string $status ): array => array( 'GET /v1/payment_intents/pi_failed_debit' => array( 'ok' => true, 'status' => 200, 'error' => '', 'code' => '', 'body' => array( 'id' => 'pi_failed_debit', 'status' => $status ) ) );
+$api->routes = $intent( 'succeeded' ) + $session( 'pi_after_debit' );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $debit_id ) );
+$heard = $said( $debit_id, 0 );
+$check( 'had it gone through, the new one is the second', str_contains( $heard, 'Refund it in Stripe' ) && 'pi_failed_debit' === wc_get_order( $debit_id )->get_transaction_id(), $heard );
+foreach ( wc_get_order_notes( array( 'order_id' => $debit_id ) ) as $note ) {
+	wc_delete_order_note( $note->id );
+}
+$api->routes = $intent( 'requires_payment_method' ) + $session( 'pi_after_debit' );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $debit_id ) );
+$heard = $said( $debit_id, 0 );
+$check( 'as it failed, the new one is the only payment', ! str_contains( $heard, 'Refund it in Stripe' ) && 'pi_after_debit' === wc_get_order( $debit_id )->get_transaction_id(), $heard );
+
+echo "\n7. Other ways to be paid already\n";
+$stale = wc_create_order();
+$stale->set_payment_method( Stripe_Checkout_Gateway::ID );
+$stale->update_meta_data( '_submex_stripe_session', 'cs_stale' );
+$stale->save();
+$stale->update_status( 'processing' );
+$made[] = $stale->get_id();
+$old    = wc_get_order( $stale->get_id() );
+$stale->set_transaction_id( 'pi_recorded_meanwhile' );
+$stale->save();
+$api->routes = $session( 'pi_late' );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( $old );
+$check( 'a payment recorded while Stripe was asked is kept, and the other one flagged', 'pi_recorded_meanwhile' === wc_get_order( $stale->get_id() )->get_transaction_id() && str_contains( $said( $stale->get_id(), 0 ), 'Refund it in Stripe' ) );
+
+$bank = wc_create_order();
+$bank->set_payment_method( 'bacs' );
+$bank->update_meta_data( '_submex_stripe_session', 'cs_bank' );
+$bank->save();
+$bank->update_status( 'processing' );
+$made[]      = $bank->get_id();
+$api->routes = $session( 'pi_beside_bank' );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $bank->get_id() ) );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $bank->get_id() ) );
+$check( 'an order paid by bank transfer does not take Stripe\'s reference', '' === wc_get_order( $bank->get_id() )->get_transaction_id() );
+$check( 'and says once that Stripe took a payment as well', 1 === substr_count( $said( $bank->get_id(), 0 ), 'pi_beside_bank' ) && str_contains( $said( $bank->get_id(), 0 ), 'refund one of them' ), $said( $bank->get_id(), 0 ) );
+
+echo "\n8. A card saved with nothing to pay\n";
+$trial_order = wc_create_order();
+$trial_order->update_meta_data( '_submex_subscription_id', $first->get_id() );
+$trial_order->update_meta_data( '_submex_stripe_session', 'cs_setup' );
+$trial_order->save();
+$trial_order->update_status( 'processing' );
+$made[]      = $trial_order->get_id();
+$api->routes = array( 'GET /v1/checkout/sessions/cs_' => array( 'ok' => true, 'status' => 200, 'error' => '', 'code' => '', 'body' => array( 'id' => 'cs_setup', 'mode' => 'setup', 'status' => 'complete', 'customer' => 'cus_pay', 'setup_intent' => array( 'id' => 'seti_free', 'payment_method' => 'pm_pay' ) ) ) ) + $session( 'unused' );
+( new Stripe_Checkout_Gateway( $api ) )->complete_from_session( wc_get_order( $trial_order->get_id() ) );
+$heard = $said( $trial_order->get_id(), $first->get_id() );
+$check( 'a card saved with nothing to pay is not reported as a payment', ! str_contains( $heard, 'seti_free' ) && ! str_contains( $heard, 'Refund it in Stripe' ), $heard );
+$check( 'though the card is kept for renewals', 'pm_pay' === wc_get_order( $trial_order->get_id() )->get_meta( Stripe_Gateway::META_METHOD ) );
+
 // ---- clean up -----------------------------------------------------------------------
 remove_filter( 'submex_gateway_for_subscription', $to_stripe, 10 );
 WC()->cart->empty_cart();
