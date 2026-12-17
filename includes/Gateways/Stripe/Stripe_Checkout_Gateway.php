@@ -29,6 +29,8 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 
 	public const ACTION_CHECK_SESSION = 'submex_stripe_check_session';
 
+	public const ACTION_CHECK_CHARGE = 'submex_stripe_check_charge';
+
 	/** On a renewal order: the Checkout session it is on hold for, so only that session's failure fails the order. */
 	private const META_WAITING = '_submex_stripe_waiting';
 
@@ -316,12 +318,16 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 		$order->update_meta_data( Stripe_Gateway::META_METHOD, $method );
 		$order->save();
 
+		// Read first: the mandate may replace the customer, and paying the order settles the slot.
+		$key     = $this->unanswered_key( $order );
+		$charged = $this->charged_customer( $order );
+
 		$this->attach_mandate( $order );
 
 		$reference = (string) ( $intent['id'] ?? $session_id );
 
 		// A retry charged it off-session while the customer was at Stripe; the same payment seen again is a revisited return link.
-		if ( $order->is_paid() ) {
+		if ( $order->is_paid() || $order->has_status( 'refunded' ) ) {
 			// A setup session saves the card and takes no money.
 			if ( 'setup' !== ( $session['body']['mode'] ?? '' ) && $order->get_transaction_id() !== $reference ) {
 				$this->flag_second_capture( $order, $reference );
@@ -329,7 +335,158 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 			return;
 		}
 
+		// Once paid, nothing else asks about a charge that got no answer. Queued first, in case a listener fails.
+		if ( '' !== $key ) {
+			self::watch_charge( $order, $key, $reference, $charged );
+		}
+
 		$order->payment_complete( $reference );
+	}
+
+	/**
+	 * Look up later an automatic charge that got no answer, for a renewal the customer has paid at Stripe.
+	 */
+	public static function watch_charge( \WC_Order $order, string $key, string $reference, string $customer ): void {
+		// Answered: it asked the customer to confirm, so it took nothing.
+		if ( $key === (string) $order->get_meta( \Submex\Billing\Renewal_Processor::META_ACTION_KEY ) ) {
+			return;
+		}
+
+		// A charge sent before its customer was kept.
+		if ( '' !== $customer && '' === (string) $order->get_meta( Stripe_Gateway::META_CHARGED ) ) {
+			$order->update_meta_data( Stripe_Gateway::META_CHARGED, $customer );
+			$order->save_meta_data();
+		}
+
+		self::schedule_charge_check( $order->get_id(), $key, $reference, time(), 10 * MINUTE_IN_SECONDS );
+	}
+
+	private function charged_customer( \WC_Order $order ): string {
+		$subscription = wc_get_order( (int) $order->get_meta( '_submex_subscription_id' ) );
+
+		return $subscription instanceof \Submex\Domain\Subscription ? (string) $subscription->get_meta( Stripe_Gateway::META_CUSTOMER ) : '';
+	}
+
+	/**
+	 * Whether the automatic charge for a renewal landed after all, though the customer paid it at Stripe.
+	 *
+	 * Asked a while after the payment, and twice more within a day or so if Stripe shows nothing: its search can run behind.
+	 *
+	 * @param int|string $order_id
+	 * @param string     $key       The idempotency key the charge was sent under.
+	 * @param string     $reference The customer's own payment.
+	 * @param int|string $since     When the order was paid.
+	 */
+	public function check_charge( $order_id, $key, $reference, $since ): void {
+		$order = wc_get_order( (int) $order_id );
+
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+
+		$created            = $order->get_date_created();
+		[ $state, $charge ] = ( new Stripe_Gateway( $this->client ) )->charge_sent_as( (string) $key, (string) $order->get_meta( Stripe_Gateway::META_CHARGED ), $created ? $created->getTimestamp() - DAY_IN_SECONDS : 0 );
+
+		if ( 'refused' === $state || $charge === $reference ) {
+			return;
+		}
+
+		$age  = time() - (int) $since;
+		$wait = match ( $state ) {
+			'none'     => $age < HOUR_IN_SECONDS ? HOUR_IN_SECONDS : ( $age < DAY_IN_SECONDS ? DAY_IN_SECONDS : 0 ),
+			'clearing' => $age < 30 * DAY_IN_SECONDS ? DAY_IN_SECONDS : 0,
+			'unknown'  => $age < 2 * DAY_IN_SECONDS ? HOUR_IN_SECONDS : 0,
+			default    => 0,
+		};
+
+		if ( $wait ) {
+			self::schedule_charge_check( $order->get_id(), (string) $key, (string) $reference, (int) $since, $wait );
+			return;
+		}
+
+		if ( 'none' === $state ) {
+			return;
+		}
+
+		if ( 'landed' !== $state ) {
+			/* translators: %s: payment reference of the customer's own payment */
+			$message = sprintf( __( 'The customer paid this renewal at Stripe (%s). An automatic charge had been sent for it too, and Stripe could not say whether that went through. Look for both in Stripe, and refund one if the customer paid twice.', 'submex' ), $reference );
+		} elseif ( $order->is_paid() ) {
+			/* translators: 1: payment reference of the automatic charge, 2: payment reference of the customer's own payment */
+			$message = sprintf( __( 'This renewal was paid twice: the automatic charge (%1$s) went through after all, and the customer also paid it at Stripe (%2$s). Refund one of them in Stripe.', 'submex' ), $charge, $reference );
+		} else {
+			/* translators: 1: payment reference of the automatic charge, 2: payment reference of the customer's own payment */
+			$message = sprintf( __( 'This renewal may be paid twice: the automatic charge (%1$s) went through after all, and the customer also paid it at Stripe (%2$s), which may still be clearing. Check both in Stripe, then cancel or refund one. If the customer\'s payment fails, mark this order paid instead of letting it be charged again, unless you refunded the automatic charge.', 'submex' ), $charge, $reference );
+		}
+
+		$this->report_paid_twice( $order, (string) $reference, 'landed' === $state ? $charge : '', $message );
+	}
+
+	private static function schedule_charge_check( int $order_id, string $key, string $reference, int $since, int $delay ): void {
+		if ( function_exists( 'as_schedule_single_action' ) ) {
+			as_schedule_single_action( time() + $delay, self::ACTION_CHECK_CHARGE, compact( 'order_id', 'key', 'reference', 'since' ), \Submex\Billing\Renewal_Scheduler::GROUP );
+		}
+	}
+
+	/**
+	 * Note a second payment on the order and in the history, and list the renewal as needing attention.
+	 */
+	private function report_paid_twice( \WC_Order $order, string $reference, string $other, string $message ): void {
+		$held = array_values( array_filter( array( $reference, $other ), fn( string $payment ): bool => '' !== $payment && ! $this->was_refunded( $order, $payment ) ) );
+
+		// Both given back, or one while the renewal stands: somebody has put it right already, and another refund would leave it unpaid.
+		if ( '' !== $other && ( ! $held || ( 1 === count( $held ) && ! $order->has_status( 'refunded' ) ) ) ) {
+			return;
+		}
+
+		if ( '' !== $other && $order->has_status( 'refunded' ) ) {
+			/* translators: %s: one or two payment references */
+			$message = sprintf( __( 'This renewal order is refunded, but Stripe took more than one payment for it and still holds %s. If you meant to give the whole renewal back, refund that in Stripe too. If you only refunded the duplicate, keep it.', 'submex' ), implode( ', ', $held ) );
+		}
+
+		$second = \Submex\Plugin::instance()->get( 'second_payments' );
+
+		if ( 'submex_renewal' === $order->get_created_via() && $second instanceof \Submex\Billing\Second_Payments && ! $second->add( $order, $reference, $other ) ) {
+			return;
+		}
+
+		$order->add_order_note( $message );
+		$this->log_second_payment( $order, $message, $reference, true );
+	}
+
+	/**
+	 * Whether a payment for this order has been given back in full. It stays "succeeded" at Stripe either way.
+	 */
+	private function was_refunded( \WC_Order $order, string $reference ): bool {
+		if ( ! str_starts_with( $reference, 'pi_' ) ) {
+			return false;
+		}
+
+		$refunds = $this->client->get( '/v1/refunds?payment_intent=' . rawurlencode( $reference ) . '&limit=100' );
+		$amount  = 0;
+
+		foreach ( $refunds['ok'] ? (array) ( $refunds['body']['data'] ?? array() ) : array() as $refund ) {
+			$amount += in_array( $refund['status'] ?? '', array( 'failed', 'canceled' ), true ) ? 0 : (int) ( $refund['amount'] ?? 0 );
+		}
+
+		return $amount > 0 && $amount >= Stripe_Gateway::stripe_amount( $order->get_total(), $order->get_currency() );
+	}
+
+	private function log_second_payment( \WC_Order $order, string $message, string $reference, bool $refund ): void {
+		$activity     = \Submex\Plugin::instance()->get( 'activity' );
+		$subscription = (int) $order->get_meta( '_submex_subscription_id' );
+
+		if ( $subscription && $activity instanceof \Submex\Data\Activity_Repository ) {
+			$activity->log(
+				$subscription,
+				\Submex\Data\Activity_Repository::TYPE_CHARGE_ATTEMPT,
+				$message,
+				array(
+					'reference' => $reference,
+					'refund'    => $refund,
+				)
+			);
+		}
 	}
 
 	/**
@@ -436,13 +593,15 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 	/**
 	 * Settle a Checkout payment the customer never returned from, until its session closes.
 	 *
+	 * Also watched once an automatic charge has paid the order: the customer can still pay the open session.
+	 *
 	 * @param int|string $order_id
 	 */
 	public function check_session( $order_id ): void {
 		$order      = wc_get_order( (int) $order_id );
 		$session_id = $order instanceof \WC_Order ? (string) $order->get_meta( '_submex_stripe_session' ) : '';
 
-		if ( '' === $session_id || $order->is_paid() ) {
+		if ( '' === $session_id || ( $order->is_paid() && ! $this->charge_was_sent( $order ) ) ) {
 			return;
 		}
 
@@ -450,7 +609,14 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 		$body    = $session['ok'] ? (array) $session['body'] : array();
 
 		if ( $body && $this->session_is_settled( $body ) ) {
-			$this->complete_from_session( $order );
+			$reference = (string) ( $body['payment_intent']['id'] ?? $session_id );
+
+			// Only the money is looked at: the customer may have changed their card since.
+			if ( ! $order->is_paid() && ! $order->has_status( 'refunded' ) ) {
+				$this->complete_from_session( $order );
+			} elseif ( 'setup' !== ( $body['mode'] ?? '' ) && $order->get_transaction_id() !== $reference ) {
+				$this->flag_second_capture( $order, $reference );
+			}
 			return;
 		}
 
@@ -542,68 +708,88 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 			return;
 		}
 
-		$check = true;
+		$status = $this->payment_status( $recorded );
 
-		if ( '' !== $recorded && ! $this->payment_failed( $recorded ) ) {
-			$message = sprintf( 'Stripe took a second payment (%1$s) for order #%2$s, which was already paid. Refund it in Stripe.', $reference, $order->get_order_number() );
-		} else {
-			if ( $this->charge_was_sent( $order ) ) {
-				$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which had been marked paid. An automatic charge was sent for the same renewal, so the customer may have paid twice. Look for both in Stripe, and refund one if both went through.', $reference, $order->get_order_number() );
-			} elseif ( self::ID !== $order->get_payment_method() ) {
-				$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which is marked paid by another method (%3$s). If that payment arrived too, refund one of them.', $reference, $order->get_order_number(), $order->get_payment_method_title() ?: $order->get_payment_method() ?: 'none' );
-			} else {
-				$check   = false;
-				$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which had been marked paid with no successful payment recorded. Refund it only if the customer also paid another way.', $reference, $order->get_order_number() );
-			}
+		if ( '' !== $recorded && ! in_array( $status, array( 'requires_payment_method', 'canceled' ), true ) ) {
+			$message = 'processing' === $status
+				? sprintf( 'Stripe took payment %1$s for order #%2$s, while payment %3$s recorded on it is still clearing. If both go through, refund one in Stripe.', $reference, $order->get_order_number(), $recorded )
+				: sprintf( 'Stripe took a second payment (%1$s) for order #%2$s, which was already paid. Refund it in Stripe.', $reference, $order->get_order_number() );
 
-			// Recorded, it can be refunded from the order, and a later payment is seen as the second.
-			if ( self::ID === $order->get_payment_method() ) {
-				$order->set_transaction_id( $reference );
-			} else {
-				$order->update_meta_data( self::META_EXTRA, $reference );
-			}
-			$order->save();
+			$this->report_paid_twice( $order, $recorded, $reference, $message );
+			return;
 		}
 
+		$check = true;
+		$key   = $this->unanswered_key( $order );
+
+		if ( '' !== $key ) {
+			$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which had been marked paid. An automatic charge was sent for the same renewal, so the customer may have paid twice. Look for both in Stripe, and refund one if both went through.', $reference, $order->get_order_number() );
+		} elseif ( self::ID !== $order->get_payment_method() ) {
+			$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which is marked paid by another method (%3$s). If that payment arrived too, refund one of them.', $reference, $order->get_order_number(), $order->get_payment_method_title() ?: $order->get_payment_method() ?: 'none' );
+		} else {
+			$check   = false;
+			$message = sprintf( 'Stripe took payment %1$s for order #%2$s, which had been marked paid with no successful payment recorded. Refund it only if the customer also paid another way.', $reference, $order->get_order_number() );
+		}
+
+		// Recorded, it can be refunded from the order, and a later payment is seen as the second.
+		if ( self::ID === $order->get_payment_method() ) {
+			$order->set_transaction_id( $reference );
+		} else {
+			$order->update_meta_data( self::META_EXTRA, $reference );
+		}
+		$order->save();
+
 		$order->add_order_note( $message );
+		$this->log_second_payment( $order, $message, $reference, $check );
 
-		$activity     = \Submex\Plugin::instance()->get( 'activity' );
-		$subscription = (int) $order->get_meta( '_submex_subscription_id' );
-
-		if ( $subscription && $activity instanceof \Submex\Data\Activity_Repository ) {
-			$activity->log(
-				$subscription,
-				\Submex\Data\Activity_Repository::TYPE_CHARGE_ATTEMPT,
-				$message,
-				array(
-					'reference' => $reference,
-					'refund'    => $check,
-				)
-			);
+		if ( '' !== $key ) {
+			self::watch_charge( $order, $key, $reference, $this->charged_customer( $order ) );
 		}
 	}
 
 	/**
-	 * Whether the payment an order has recorded never went through: a bank debit leaves its reference behind when it fails.
+	 * Where the payment an order has recorded stands: a bank debit leaves its reference behind when it fails.
 	 */
-	private function payment_failed( string $reference ): bool {
+	private function payment_status( string $reference ): string {
 		if ( ! str_starts_with( $reference, 'pi_' ) ) {
-			return false;
+			return '';
 		}
 
 		$intent = $this->client->get( '/v1/payment_intents/' . rawurlencode( $reference ) );
 
-		return $intent['ok'] && in_array( $intent['body']['status'] ?? '', array( 'requires_payment_method', 'canceled' ), true );
+		return $intent['ok'] ? (string) ( $intent['body']['status'] ?? '' ) : '';
 	}
 
 	/**
 	 * Whether an automatic charge for this renewal was sent and not declined: marking the order paid never asks what became of it.
 	 */
 	private function charge_was_sent( \WC_Order $order ): bool {
+		$slot = $this->slot_for( $order );
+
+		return $slot && \Submex\Data\Charge_Slot_Repository::was_sent( $slot );
+	}
+
+	/**
+	 * The idempotency key of an automatic charge for this renewal that was, or may have been, sent and was not declined; else ''.
+	 */
+	private function unanswered_key( \WC_Order $order ): string {
+		$slots = \Submex\Plugin::instance()->get( 'charge_slots' );
+		$slot  = $this->slot_for( $order );
+
+		// Charging or pending with no send time: sent before that was recorded.
+		$sent = $slot && ( \Submex\Data\Charge_Slot_Repository::was_sent( $slot ) || in_array( $slot->state, array( \Submex\Data\Charge_Slot_Repository::STATE_CHARGING, \Submex\Data\Charge_Slot_Repository::STATE_PENDING ), true ) );
+
+		$key = $sent && $slots instanceof \Submex\Data\Charge_Slot_Repository ? $slots->idempotency_key( $slot ) : '';
+
+		// Answered: the customer was asked to confirm, so it took nothing.
+		return $key === (string) $order->get_meta( \Submex\Billing\Renewal_Processor::META_ACTION_KEY ) ? '' : $key;
+	}
+
+	private function slot_for( \WC_Order $order ): ?object {
 		$slots = 'submex_renewal' === $order->get_created_via() ? \Submex\Plugin::instance()->get( 'charge_slots' ) : null;
 		$slot  = $slots instanceof \Submex\Data\Charge_Slot_Repository ? $slots->find( (int) $order->get_meta( '_submex_subscription_id' ), (int) $order->get_meta( '_submex_period_index' ) ) : null;
 
-		return $slot && (int) $slot->renewal_order_id === $order->get_id() && \Submex\Data\Charge_Slot_Repository::was_sent( $slot );
+		return $slot && (int) $slot->renewal_order_id === $order->get_id() ? $slot : null;
 	}
 
 	/**

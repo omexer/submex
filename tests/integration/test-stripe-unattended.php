@@ -346,6 +346,225 @@ $stripe->routes = $session( '', 'expired' );
 $check_session( $id );
 $check( 'an unreadable session holds the order only until Stripe says it expired', 'failed' === wc_get_order( $id )->get_status(), wc_get_order( $id )->get_status() );
 
+global $wpdb;
+
+echo "\n2c. The automatic charge landed, and the customer paid at Stripe as well\n";
+$auto = static fn( string $status ): array => array( 'GET /v1/payment_intents/search' => $ok( array( 'data' => array( array( 'id' => 'pi_auto_landed', 'status' => $status ) ) ) ) );
+// The follow-up look-up, as queued: run with its own arguments, or with an older start time.
+$hook    = 'submex_stripe_check_charge';
+$queued  = static function ( int $id ) use ( $hook ): ?array {
+	foreach ( as_get_scheduled_actions( array( 'hook' => $hook, 'status' => 'pending', 'per_page' => -1 ) ) as $action ) {
+		if ( (int) ( $action->get_args()['order_id'] ?? 0 ) === $id ) {
+			return $action->get_args();
+		}
+	}
+	return null;
+};
+$look_up = static function ( int $id, int $age = 0 ) use ( $hook, $queued, $stripe ): void {
+	$args = $queued( $id );
+	if ( ! $args ) {
+		return;
+	}
+	as_unschedule_all_actions( $hook, $args );
+	$args['since'] -= $age;
+	// Through the hook Action Scheduler runs, with the fake client behind it.
+	$services = new ReflectionProperty( \Submex\Plugin::instance(), 'services' );
+	$real     = $services->getValue( \Submex\Plugin::instance() );
+	$services->setValue( \Submex\Plugin::instance(), array_merge( $real, array( 'stripe_client' => $stripe ) ) );
+	do_action_ref_array( $hook, array_values( $args ) );
+	$services->setValue( \Submex\Plugin::instance(), $real );
+};
+$notes   = static fn( int $id, string $needle ): int => count( array_filter( wc_get_order_notes( array( 'order_id' => $id ) ), static fn( $n ) => str_contains( $n->content, $needle ) ) );
+$twice   = \Submex\Plugin::instance()->get( 'second_payments' );
+$listed  = static fn( int $id ): bool => $twice && in_array( $id, array_map( static fn( $o ) => $o->get_id(), $twice->orders() ), true );
+
+// No answer to the automatic charge, then the customer pays; Stripe's search shows the charge only later.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $session( 'paid' );
+$returned( $id );
+$check( 'the customer\'s payment settles the renewal', wc_get_order( $id )->is_paid() && 'pi_debit_page' === wc_get_order( $id )->get_transaction_id() && 'paid' === ( $slot( $s )->state ?? '' ) );
+$check( 'and a look-up of the automatic charge is queued', null !== $queued( $id ) );
+$look_up( $id );
+$check( 'not found yet: nothing is said, and it is asked once more', 0 === $notes( $id, 'paid twice' ) && ! $listed( $id ) && null !== $queued( $id ) );
+$stripe->routes = $auto( 'succeeded' ) + $session( 'paid' );
+$look_up( $id );
+$check( 'found: one order note names both payments', 1 === $notes( $id, 'pi_auto_landed' ) && 1 === $notes( $id, 'pi_debit_page' ), wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) );
+$check( 'the renewal is listed as needing attention', $listed( $id ) );
+$check( 'and nothing more is queued', null === $queued( $id ) );
+$returned( $id );
+$check_session( $id );
+$check( 'seen again, it is not noted twice', 1 === $notes( $id, 'pi_auto_landed' ) );
+$both = $id;
+
+// It never landed.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $session( 'paid' );
+$returned( $id );
+$look_up( $id );
+$look_up( $id, 2 * HOUR_IN_SECONDS );
+$check( 'nothing found after an hour: asked once more the next day', null !== $queued( $id ) );
+$look_up( $id, 2 * DAY_IN_SECONDS );
+$check( 'a charge Stripe never got is not reported', 0 === $notes( $id, 'paid twice' ) && ! $listed( $id ) && null === $queued( $id ) );
+
+// Asked to confirm, and paid there: the automatic charge is at Stripe, but took nothing.
+[ $s, $id ]     = $page_pay( $err( 402, 'authentication_required' ) );
+$stripe->routes = $auto( 'requires_payment_method' ) + $session( 'paid' );
+$returned( $id );
+$look_up( $id );
+$check( 'a confirmed renewal is not called paid twice', wc_get_order( $id )->is_paid() && ! $listed( $id ) && null === $queued( $id ) );
+[ $s, $id ]     = $page_pay( $err( 402, 'authentication_required' ) );
+$stripe->routes = $session( 'paid' );
+$returned( $id );
+$check( 'nor looked up at all, which a store without Stripe\'s search could never answer', wc_get_order( $id )->is_paid() && null === $queued( $id ) );
+
+// No search on this account (India): the customer's own payments are read instead.
+$no_search = static fn( string $key ): array => array(
+	'GET /v1/payment_intents/search'              => $err( 400, 'search_unavailable' ),
+	'GET /v1/payment_intents?customer=cus_saved'  => $ok( array( 'data' => array( array( 'id' => 'pi_other', 'status' => 'succeeded', 'metadata' => array() ), array( 'id' => 'pi_auto_landed', 'status' => 'succeeded', 'metadata' => array( 'submex_key' => $key ) ) ), 'has_more' => false ) ),
+);
+foreach ( array( 'ours' => true, 'another charge' => false ) as $whose => $expected ) {
+	[ $s, $id ] = $page_pay( $err( 500, 'api_error' ) );
+	$stripe->routes = $no_search( $expected ? \Submex\Plugin::instance()->get( 'charge_slots' )->idempotency_key( $slot( $s ) ) : 'another-key' ) + $session( 'paid' );
+	$returned( $id );
+	$look_up( $id );
+	$check( 'without search, only the charge with this key counts: ' . $whose, $expected === $listed( $id ), $stripe->calls );
+}
+
+// Put right at Stripe before Submex looked.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = array( 'GET /v1/refunds?payment_intent=pi_auto_landed' => $ok( array( 'data' => array( array( 'amount' => 2900, 'status' => 'succeeded' ) ) ) ) ) + $auto( 'succeeded' ) + $session( 'paid' );
+$returned( $id );
+$look_up( $id );
+$check( 'a second payment already refunded is not reported', ! $listed( $id ) && 0 === $notes( $id, 'pi_auto_landed' ) );
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = array( 'GET /v1/refunds?payment_intent=pi_auto_landed' => $ok( array( 'data' => array( array( 'amount' => 500, 'status' => 'succeeded' ) ) ) ) ) + $auto( 'succeeded' ) + $session( 'paid' );
+$returned( $id );
+$look_up( $id );
+$check( 'one refunded in part is', $listed( $id ) );
+
+// Refunded for another reason, then paid again on the page left open.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $auto( 'succeeded' ) + $session( '', 'open' );
+$process( $s );
+wc_get_order( $id )->update_status( 'refunded' );
+$stripe->routes = array( 'GET /v1/refunds?payment_intent=pi_auto_landed' => $ok( array( 'data' => array( array( 'amount' => 2900, 'status' => 'succeeded' ) ) ) ) ) + $auto( 'succeeded' ) + $session( 'paid' );
+$check_session( $id );
+$check( 'a payment still held for a refunded renewal is reported', $listed( $id ) && 1 === $notes( $id, 'still holds pi_debit_page.' ), wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) );
+$check( 'and the order stays refunded', 'refunded' === wc_get_order( $id )->get_status() );
+
+// Asked to confirm, then sent again under the same key without an answer.
+[ $s, $id ]     = $page_pay( $err( 402, 'authentication_required' ) );
+$stripe->routes = array( 'POST /v1/payment_intents' => $err( 500, 'api_error' ), 'GET /v1/payment_intents/search' => $ok( array( 'data' => array() ) ), 'GET /v1/checkout/sessions/cs_debit' => $session( '', 'open' )['GET /v1/checkout/sessions/cs_debit'] );
+$s->transition_to( Subscription_Status::Active );
+$s->save();
+$process( $s );
+$resent         = count( $stripe->sent( 'POST /v1/payment_intents' ) );
+$stripe->routes = $session( 'paid' );
+$returned( $id );
+$check( 'a charge sent again after the customer was asked to confirm is looked up', 1 === $resent && wc_get_order( $id )->is_paid() && null !== $queued( $id ), $resent );
+
+// Marked paid by hand, then paid at Stripe, where the customer is a new one.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$s->update_meta_data( Stripe_Gateway::META_CUSTOMER, 'cus_changed_since' );
+$s->save();
+wc_get_order( $id )->payment_complete();
+$stripe->routes = array(
+	'GET /v1/payment_intents/search'             => $err( 400, 'search_unavailable' ),
+	'GET /v1/payment_intents?customer=cus_saved' => $ok( array( 'data' => array( array( 'id' => 'pi_auto_landed', 'status' => 'succeeded', 'metadata' => array( 'submex_key' => \Submex\Plugin::instance()->get( 'charge_slots' )->idempotency_key( $slot( $s ) ) ) ) ) ) ),
+) + $session( 'paid' );
+$returned( $id );
+$look_up( $id );
+$check( 'the charge is looked for under the customer it was sent for', $listed( $id ), $stripe->calls );
+
+// The run asks while Stripe's search is behind, then finds the customer's payment itself.
+foreach ( array( 'paid' => 'a run', 'processing' => 'a run that finds a debit clearing' ) as $paid_state => $who ) {
+	[ $s, $id ] = $page_pay( $err( 500, 'api_error' ) );
+	$wpdb->update( $wpdb->prefix . 'submex_charge_slot', array( 'sent_gmt' => gmdate( 'Y-m-d H:i:s', time() - 5 * MINUTE_IN_SECONDS ) ), array( 'id' => $slot( $s )->id ) );
+	$stripe->routes = $session( $paid_state );
+	$process( $s );
+	$check( $who . ' still looks for the earlier charge', 'pi_debit_page' === wc_get_order( $id )->get_transaction_id() && null !== $queued( $id ) );
+	$stripe->routes = $auto( 'succeeded' ) + $session( $paid_state );
+	$look_up( $id );
+	$check( '… and lists the renewal', $listed( $id ) );
+}
+
+// An answer that is not Stripe's list proves nothing.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = array( 'GET /v1/payment_intents/search' => $ok( array() ) ) + $session( 'paid' );
+$returned( $id );
+$look_up( $id, 3 * HOUR_IN_SECONDS );
+$check( 'an unreadable answer is asked again', null !== $queued( $id ) );
+
+// Declined, so there is nothing to look for.
+[ $s, $id ]     = $page_pay( $err( 402, 'card_declined' ) );
+$stripe->routes = $session( 'paid' );
+$returned( $id );
+$check( 'a declined charge is not looked up', wc_get_order( $id )->is_paid() && null === $queued( $id ) );
+
+// Still clearing: waited for, and reported only as money.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $auto( 'processing' ) + $session( 'paid' );
+$returned( $id );
+$look_up( $id, 3 * HOUR_IN_SECONDS );
+$check( 'a charge still clearing is waited for', ! $listed( $id ) && null !== $queued( $id ) );
+$stripe->routes = $auto( 'succeeded' ) + $session( 'paid' );
+$look_up( $id );
+$check( 'and listed once it lands', $listed( $id ) );
+
+// Stripe cannot say.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = array( 'GET /v1/payment_intents/search' => $err( 500, 'api_error' ) ) + $session( 'paid' );
+$returned( $id );
+$look_up( $id );
+$check( 'while Stripe cannot be asked, it keeps asking', ! $listed( $id ) && null !== $queued( $id ) );
+$look_up( $id, 3 * DAY_IN_SECONDS );
+$check( 'after two days the store is asked to look', $listed( $id ) && 1 === $notes( $id, 'could not say' ) && null === $queued( $id ) );
+
+// The other way round: the run finds the automatic charge, and the customer paid without coming back.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = $auto( 'succeeded' ) + $session( '', 'open' );
+$process( $s );
+$check( 'the automatic charge settles the renewal', wc_get_order( $id )->is_paid() && 'pi_auto_landed' === wc_get_order( $id )->get_transaction_id() );
+$check_session( $id );
+$check( 'an open session is not a payment', ! $listed( $id ) );
+$stripe->routes = $auto( 'succeeded' ) + $session( 'paid' );
+$check_session( $id );
+$check_session( $id );
+$returned( $id );
+$check( 'the session check sees the second payment, and notes it once', $listed( $id ) && 1 === $notes( $id, 'pi_debit_page' ), wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) );
+$check( 'the order keeps the payment it was settled by', 'pi_auto_landed' === wc_get_order( $id )->get_transaction_id() );
+
+// The list, and taking one off it.
+$user_before = get_current_user_id();
+$admin       = (int) ( get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) )[0] ?? 0 );
+wp_set_current_user( $admin );
+ob_start();
+\Submex\Plugin::instance()->get( 'unresolved_charges' )->render_list();
+$list = (string) ob_get_clean();
+$check( 'Renewals needing attention shows both payments', str_contains( $list, 'pi_auto_landed' ) && str_contains( $list, 'pi_debit_page' ) && str_contains( $list, '_wpnonce=' ), $list );
+$die = static fn() => static function () { throw new RuntimeException( 'died' ); };
+add_filter( 'wp_die_handler', $die );
+$refused = static function () use ( $twice ): bool {
+	try {
+		$twice->handle();
+	} catch ( RuntimeException $e ) {
+		return true;
+	}
+	return false;
+};
+$_GET = array( 'order' => $both, '_wpnonce' => 'forged' );
+$check( 'a forged request takes nothing off it', $twice && $refused() && $listed( $both ) );
+wp_set_current_user( 0 );
+$_GET['_wpnonce'] = wp_create_nonce( 'submex_second_payment_' . $both );
+$check( 'nor does a user without the capability', $twice && $refused() && $listed( $both ) );
+remove_filter( 'wp_die_handler', $die );
+$_GET = array();
+wp_set_current_user( $admin );
+$check( 'a person marks it dealt with', $twice && $twice->resolve( $both ) && ! $listed( $both ) );
+$returned( $both );
+$check( 'and it stays off the list', ! $listed( $both ) );
+wp_set_current_user( $user_before );
+
 echo "\n3. A debit that takes days\n";
 $s              = $subscribe();
 $stripe->routes = array( 'POST /v1/payment_intents' => $ok( array( 'id' => 'pi_debit', 'status' => 'processing' ) ) );
@@ -400,6 +619,9 @@ $services->setValue( \Submex\Plugin::instance(), $booted );
 
 foreach ( $made as $thing ) {
 	if ( $thing instanceof Subscription && ( $r = $renewal( $thing ) ) ) {
+		while ( $left = $queued( $r->get_id() ) ) {
+			as_unschedule_all_actions( $hook, $left );
+		}
 		$r->delete( true );
 	}
 	$thing->delete( true );

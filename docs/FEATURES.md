@@ -26,7 +26,7 @@ Verification key:
 | Charge-slot ledger, one charge per period | Run | `UNIQUE(subscription_id, period_index)` is the guard, not the lock |
 | Idempotency key per attempt, rotating only on a definitive decline | Run | A timeout keeps its key |
 | Reconciliation of unknown outcomes | Mocked | Every gateway implements it; no real timeout has ever occurred. `Charge_Result::resend_safe()` re-sends only the live slot; a charging slot with no recorded send time (`sent_gmt`) is never treated as "no record". `test-renewal-unresolved-charge` |
-| **Renewals needing attention** | Run (suite) | Charges unknown for 24 hours: notice, list under Health, confirmed "It was paid" / "It wasn't paid" (nonce, capability, logged). Not driven through a browser. `test-renewal-unresolved-charge` |
+| **Renewals needing attention** | Run (suite) | Charges unknown for 24 hours: notice, list under Health, confirmed "It was paid" / "It wasn't paid" (nonce, capability, logged). Not driven through a browser. `test-renewal-unresolved-charge` Stripe renewals paid twice (an automatic charge and the customer's own payment) are listed there too, with "Dealt with"; mocked, `test-stripe-unattended` 2c |
 | Renewal pipeline | Run | Nothing contacts a gateway before the slot is claimed |
 | Retry and scheduling via Action Scheduler | Wired | Never observed firing unattended |
 | Next renewal queued as soon as one is charged | Run (suite) | Before 0.18.7 every renewal waited for the hourly sweep. A gateway that keeps timing out is retried at 2, 4, 8, 16 and 32 minutes, then left to the sweep |
