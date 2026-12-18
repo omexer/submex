@@ -933,8 +933,9 @@ class Renewal_Processor {
 		);
 
 		// May have been sent again since the customer was asked to confirm, so it is no longer known to have taken nothing.
-		if ( ( $result->is_pending() || $result->is_transient() ) && $order->meta_exists( self::META_ACTION_KEY ) ) {
-			$order->delete_meta_data( self::META_ACTION_KEY );
+		// Kept, emptied: an order waiting since before keys were recorded is told apart from one sent again since.
+		if ( ( $result->is_pending() || $result->is_transient() ) && '' !== (string) $order->get_meta( self::META_ACTION_KEY ) ) {
+			$order->update_meta_data( self::META_ACTION_KEY, '' );
 			$order->save_meta_data();
 		}
 
@@ -1063,12 +1064,75 @@ class Renewal_Processor {
 			$subscription = wc_get_order( $subscription_id );
 
 			if ( $subscription instanceof Subscription ) {
+				// Sent again since the customer was asked, without an answer: it may have been taken, and a decline gives the next attempt a new key.
+				if ( Charge_Slot_Repository::STATE_CHARGING === $slot->state && $order->meta_exists( self::META_ACTION_KEY ) && $this->slots->idempotency_key( $slot ) !== (string) $order->get_meta( self::META_ACTION_KEY ) && ! $this->lapse_unanswered( $subscription, $order, $slot ) ) {
+					return;
+				}
+
 				$this->slots->mark_failed( (int) $slot->id );
 				$this->decline( $subscription, $order, Charge_Result::soft_decline( 'authentication_required', 'The customer did not confirm the payment.' ) );
 			}
 		} finally {
 			$this->lock->release( $subscription_id );
 		}
+	}
+
+	/**
+	 * Ask the gateway about a charge re-sent after its customer was asked to confirm, before the deadline declines it.
+	 *
+	 * @return bool Whether it may be declined: the gateway has no record of it, or refused it.
+	 */
+	private function lapse_unanswered( Subscription $subscription, \WC_Order $order, object $slot ): bool {
+		$verdict = $this->gateways->for_subscription( $subscription )->reconcile( $subscription, $this->slots->idempotency_key( $slot ) );
+
+		// Read again: the customer may have paid, or a webhook settled it, while the gateway was asked.
+		$order = wc_get_order( $order->get_id() );
+		$now   = $this->slots->find( (int) $slot->subscription_id, (int) $slot->period_index );
+
+		if ( ! $order instanceof \WC_Order || ! $now || Charge_Slot_Repository::STATE_CHARGING !== $now->state ) {
+			return false;
+		}
+
+		if ( $order->is_paid() ) {
+			$this->settle( $subscription, $order, $now );
+			return false;
+		}
+
+		// No record, refused, or still waiting for the customer, whose time is up: nothing was taken.
+		if ( ! $verdict || $verdict->is_definitive_decline() || $verdict->needs_customer_action() ) {
+			return true;
+		}
+
+		if ( $verdict->is_transient() ) {
+			// No longer waiting for the customer: without the link and off hold, it is an unknown outcome like any other,
+			// listed under Renewals needing attention, and not taken for a pay-page payment that is clearing.
+			$order->delete_meta_data( '_submex_action_url' );
+			$order->save_meta_data();
+			$order->update_status( 'pending', __( 'The confirmation deadline passed, but the charge was sent again since and its outcome is unknown.', 'submex' ) );
+			$this->activity->log( $subscription->get_id(), Activity_Repository::TYPE_CHARGE_ATTEMPT, sprintf( 'The deadline to confirm period %d passed, but the charge was sent again since then and the gateway could not say what became of it (%s). It is not declined; check the gateway, then settle it under Submex → Settings → Renewals needing attention.', $slot->period_index, $verdict->describe() ) );
+			return false;
+		}
+
+		$this->activity->log( $subscription->get_id(), Activity_Repository::TYPE_CHARGE_ATTEMPT, 'Reconciled the charge sent again after the customer was asked to confirm: ' . $verdict->describe() );
+
+		if ( $verdict->is_pending() ) {
+			$this->apply( $subscription, $order, $now, $verdict );
+			return false;
+		}
+
+		// Taken: paid first, so the payment_complete hooks find nothing left to settle, and credited only as far as the subscription's status allows.
+		if ( $this->slots->settle_unpaid( (int) $now->id, $order->get_id() ) ) {
+			try {
+				$order->payment_complete( (string) $verdict->reference );
+			} catch ( \Throwable $e ) {
+				// The money is taken; a listener failing must not leave the subscription held.
+				$this->activity->log( $subscription->get_id(), Activity_Repository::TYPE_CHARGE_ATTEMPT, 'Payment taken, but completing its order failed: ' . $e->getMessage() );
+			}
+
+			$this->credit( $subscription->get_id(), $order, $now );
+		}
+
+		return false;
 	}
 
 	/**
