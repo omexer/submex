@@ -1,6 +1,6 @@
 # Submex — User Guide
 
-**Submex 1.4.2 · Submex Pro 1.1.0**
+**Submex 1.4.3 · Submex Pro 1.1.2**
 
 This guide explains everything Submex does and every setting it has, in plain language. You
 do not need to be technical to follow it.

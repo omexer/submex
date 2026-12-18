@@ -4,7 +4,7 @@ Tags: woocommerce, subscriptions, recurring payments, billing, memberships
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 1.4.2
+Stable tag: 1.4.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -301,6 +301,15 @@ Visit the support forum on WordPress.org or the plugin documentation. Replace th
 
 == Changelog ==
 
+= 1.4.3 =
+* Fixed: in rare cases a Stripe renewal could be charged twice, when Stripe's answer to a charge was lost or could not be read. Submex now waits until Stripe says what happened before it charges again.
+* Fixed: a renewal the customer was paying on its pay page by bank debit could also be charged automatically. Submex now waits for that payment to clear.
+* When a renewal looks paid twice, the order says so and it is listed under Renewals needing attention with both payments. Nothing is refunded automatically.
+* Fixed: choosing "It wasn't paid" under Renewals needing attention could leave a renewal stuck on hold. It now fails, so it can be paid or retried.
+* Fixed: Stripe asked you to refund an order's only payment after you had marked the order paid by hand.
+* New warning on Submex screens when renewals have stopped because a next payment date was set back to an old paid date, with a link to each subscription affected.
+* Integrations screen: logos, shorter descriptions, and payment gateways in their own group with everything else under Others.
+
 = 1.4.2 =
 * New look for the Submex admin screens: cleaner type, softer colours, clearer tables and status badges, and buttons and fields that match throughout.
 * Submex admin screens now use more of the window, so wide monitors show more of each table.
@@ -398,6 +407,9 @@ Visit the support forum on WordPress.org or the plugin documentation. Replace th
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.4.3 =
+Fixes rare cases where a Stripe renewal could be charged twice. Recommended for every store that takes renewals through Stripe.
 
 = 1.4.1 =
 Customers who schedule a cancellation keep their access until the paid period ends, and renewals with an unknown outcome now wait for you under Settings → General → Health.
