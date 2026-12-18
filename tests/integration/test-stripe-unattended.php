@@ -135,6 +135,27 @@ $stripe->routes = array(
 $verdict = ( new Stripe_Gateway( $stripe ) )->reconcile( $s, 'key-from-before' );
 $check( 'an older charge with no key is found by its own renewal order', $verdict && $verdict->is_success() && 'pi_old_this' === $verdict->reference, $verdict ? $verdict->describe() : null );
 
+// Stripe's list is missing from a 200 (a proxy's page, a body cut short): nothing is known, so nothing is sent.
+$unreadable = array(
+	'the search'          => array( 'GET /v1/payment_intents/search' => $ok( array() ) ),
+	'the search for older charges' => array(
+		'GET /v1/payment_intents/search?query=' . rawurlencode( 'metadata["submex_key"]' ) => $ok( array( 'data' => array() ) ),
+		'GET /v1/payment_intents/search' => $ok( array() ),
+	),
+);
+foreach ( $unreadable as $what => $routes ) {
+	$s              = $subscribe();
+	$stripe->routes = array( 'POST /v1/payment_intents' => $err( 500, 'api_error' ) );
+	$process( $s );
+	$stripe->calls  = array();
+	$stripe->routes = $routes + array( 'POST /v1/payment_intents' => $ok( array( 'id' => 'pi_second_charge', 'status' => 'succeeded' ) ) );
+	$process( $s );
+	$check( "an unreadable answer to {$what} is not \"no record\": the charge is not sent again", array() === $stripe->sent( 'POST /v1/payment_intents' ) && 'charging' === ( $slot( $s )->state ?? '' ), array( $stripe->calls, $slot( $s )->state ?? null ) );
+	$stripe->routes = array( 'GET /v1/payment_intents/search' => $ok( array( 'data' => array() ) ) ) + $stripe->routes;
+	$process( $s );
+	$check( '… and once Stripe says it has none, it is sent', 1 === count( $stripe->sent( 'POST /v1/payment_intents' ) ) && 'paid' === ( $slot( $s )->state ?? '' ), $stripe->calls );
+}
+
 $conflict = static fn( $pre, $args, $url ) => str_starts_with( $url, 'https://api.stripe.com' )
 	? array( 'headers' => array(), 'body' => wp_json_encode( array( 'error' => array( 'type' => 'idempotency_error', 'message' => 'Keys for idempotent requests can only be used with the same parameters.' ) ) ), 'response' => array( 'code' => 400, 'message' => 'Bad Request' ), 'cookies' => array(), 'filename' => null )
 	: $pre;
@@ -338,6 +359,12 @@ $queued = count( as_get_scheduled_actions( array( 'hook' => Stripe_Gateway::ACTI
 $check( 'a pending charge is watched by one check, however often it is seen', 1 === $queued, $queued );
 as_unschedule_all_actions( Stripe_Gateway::ACTION_CHECK_INTENT, array( 'order_id' => $id, 'intent_id' => 'pi_auto' ) );
 
+// Stripe answers the session look-up with a 200 that is not a session.
+[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+$stripe->routes = array( 'GET /v1/checkout/sessions/cs_debit' => $ok( array() ) ) + $session( 'paid' );
+$process( $s );
+$check( 'an unreadable session is not taken as unpaid either', 'charging' === ( $slot( $s )->state ?? '' ) && array() === $stripe->sent( 'POST /v1/payment_intents' ), array( $slot( $s )->state ?? null, $stripe->calls ) );
+
 // Back from Stripe, but Stripe could not be asked.
 [ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
 $stripe->routes = array( 'GET /v1/checkout/sessions/cs_debit' => $err( 500, 'api_error' ) );
@@ -463,6 +490,49 @@ $stripe->routes = $session( 'paid' );
 $returned( $id );
 $check( 'a charge sent again after the customer was asked to confirm is looked up', 1 === $resent && wc_get_order( $id )->is_paid() && null !== $queued( $id ), $resent );
 
+// The same, and the customer's confirmation deadline passes while the re-sent charge is unaccounted for.
+$resent_unanswered = static function () use ( $page_pay, $err, $ok, $session, $stripe, $process ): array {
+	[ $s, $id ]     = $page_pay( $err( 402, 'authentication_required' ) );
+	$stripe->routes = array( 'POST /v1/payment_intents' => $err( 500, 'api_error' ), 'GET /v1/payment_intents/search' => $ok( array( 'data' => array() ) ), 'GET /v1/checkout/sessions/cs_debit' => $session( '', 'open' )['GET /v1/checkout/sessions/cs_debit'] );
+	$s->transition_to( Subscription_Status::Active );
+	$s->save();
+	$process( $s );
+	$stripe->calls = array();
+	return array( $s, $id );
+};
+$lapse = static fn( int $id ) => do_action( \Submex\Billing\Renewal_Processor::ACTION_LAPSE, $id );
+[ $s, $id ]     = $resent_unanswered();
+$key            = \Submex\Plugin::instance()->get( 'charge_slots' )->idempotency_key( $slot( $s ) );
+$stripe->routes = $auto( 'succeeded' ) + $session( '', 'open' );
+$lapse( $id );
+$check( 'a re-sent charge that landed pays the renewal when the deadline passes, instead of failing it', 'paid' === ( $slot( $s )->state ?? '' ) && wc_get_order( $id )->is_paid() && 'pi_auto_landed' === wc_get_order( $id )->get_transaction_id(), array( $slot( $s )->state ?? null, wc_get_order( $id )->get_status() ) );
+$check( '… looked up under its own key', str_contains( urldecode( (string) wp_json_encode( $stripe->sent( 'GET /v1/payment_intents/search' ) ) ), $key ) );
+[ $s, $id ]     = $resent_unanswered();
+$stripe->routes = array( 'GET /v1/payment_intents/search' => $err( 500, 'api_error' ) ) + $session( '', 'open' );
+$lapse( $id );
+$check( 'while Stripe cannot say, the deadline fails nothing and the key is kept', 'charging' === ( $slot( $s )->state ?? '' ) && 0 === (int) $slot( $s )->attempt_group && 'failed' !== wc_get_order( $id )->get_status(), array( $slot( $s )->state ?? null, wc_get_order( $id )->get_status() ) );
+$check( '… and the renewal is left for a person under Renewals needing attention', \Submex\Billing\Unresolved_Charges::is_unknown( $slot( $s ) ) );
+$stripe->routes = $auto( 'succeeded' ) + $session( '', 'open' );
+$process( $s );
+$check( '… where the next run settles it once Stripe answers, without calling it a second payment', 'paid' === ( $slot( $s )->state ?? '' ) && 0 === $notes( $id, 'may pay twice' ), wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) );
+[ $s, $id ]     = $resent_unanswered();
+$s              = wc_get_order( $s->get_id() );
+$s->transition_to( Subscription_Status::PendingCancel );
+$s->save();
+$stripe->routes = $auto( 'succeeded' ) + $session( '', 'open' );
+$lapse( $id );
+$check( 'a charge found at the deadline of a cancelling subscription pays the renewal and keeps it cancelling', wc_get_order( $id )->is_paid() && Subscription_Status::PendingCancel === wc_get_order( $s->get_id() )->get_status_enum(), wc_get_order( $s->get_id() )->get_status() );
+$order          = wc_get_order( $page_pay( $err( 402, 'authentication_required' ) )[1] );
+$order->delete_meta_data( \Submex\Billing\Renewal_Processor::META_ACTION_KEY );
+$order->save();
+$stripe->calls  = array();
+$lapse( $order->get_id() );
+$check( 'an order waiting since before keys were recorded is declined at its deadline, as before', 'failed' === wc_get_order( $order->get_id() )->get_status() && array() === $stripe->sent( 'GET /v1/payment_intents/search' ) );
+[ $s, $id ]     = $resent_unanswered();
+$stripe->routes = array( 'GET /v1/payment_intents/search' => $ok( array( 'data' => array() ) ) ) + $session( '', 'open' );
+$lapse( $id );
+$check( 'one Stripe has no record of is declined as before', 'failed' === ( $slot( $s )->state ?? '' ) && 'failed' === wc_get_order( $id )->get_status(), $slot( $s )->state ?? null );
+
 // Marked paid by hand, then paid at Stripe, where the customer is a new one.
 [ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
 $s->update_meta_data( Stripe_Gateway::META_CUSTOMER, 'cus_changed_since' );
@@ -534,6 +604,148 @@ $returned( $id );
 $check( 'the session check sees the second payment, and notes it once', $listed( $id ) && 1 === $notes( $id, 'pi_debit_page' ), wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) );
 $check( 'the order keeps the payment it was settled by', 'pi_auto_landed' === wc_get_order( $id )->get_transaction_id() );
 
+echo "\n2d. The customer's bank debit fails, and the automatic charge before it had no answer\n";
+// A run records the debit as pending while Stripe's search does not show the automatic charge yet.
+$debit_pending = static function () use ( $page_pay, $err, $session, $process, $slot, $stripe, $wpdb ): array {
+	[ $s, $id ]     = $page_pay( $err( 500, 'api_error' ) );
+	$wpdb->update( $wpdb->prefix . 'submex_charge_slot', array( 'sent_gmt' => gmdate( 'Y-m-d H:i:s', time() - HOUR_IN_SECONDS ) ), array( 'id' => $slot( $s )->id ) );
+	$stripe->routes = $session( 'processing' );
+	$process( $s );
+	if ( 'pending' !== ( $slot( $s )->state ?? '' ) || 'pi_debit_page' !== wc_get_order( $id )->get_transaction_id() ) {
+		submex_test_abort( 'the debit was not recorded as pending' );
+	}
+	as_unschedule_all_actions( Stripe_Gateway::ACTION_CHECK_INTENT, array( 'order_id' => $id, 'intent_id' => 'pi_debit_page' ) );
+	return array( $s, $id );
+};
+$debit_failed = static fn( array $routes ): array => $routes + array( 'GET /v1/payment_intents/pi_debit_page' => $ok( array( 'id' => 'pi_debit_page', 'status' => 'requires_payment_method', 'created' => time() ) ) ) + $session( 'requires_payment_method' );
+$intent_check = static fn( int $id, string $intent = 'pi_debit_page' ) => ( new Stripe_Gateway( $stripe ) )->check_intent( $id, $intent );
+$watched      = static fn( int $id, string $intent = 'pi_debit_page' ): bool => (bool) as_next_scheduled_action( Stripe_Gateway::ACTION_CHECK_INTENT, array( 'order_id' => $id, 'intent_id' => $intent ) );
+// What a retry does: the subscription comes off hold and a run follows.
+$retry        = static function ( Subscription $s ) use ( $process ): void {
+	$s = wc_get_order( $s->get_id() );
+	if ( Subscription_Status::OnHold === $s->get_status_enum() ) {
+		$s->transition_to( Subscription_Status::Active, 'Retrying, as the harness.' );
+		$s->save();
+	}
+	$process( $s );
+};
+$kept         = $ok( array( 'data' => array() ) );
+
+[ $s, $id ]     = $debit_pending();
+$stripe->routes = $debit_failed( array( 'GET /v1/refunds' => $kept ) + $auto( 'succeeded' ) );
+$stripe->calls  = array();
+$intent_check( $id );
+$retry( $s );
+$check( 'the charge that landed settles the renewal, and the card is not charged again', 'paid' === ( $slot( $s )->state ?? '' ) && 'pi_auto_landed' === wc_get_order( $id )->get_transaction_id() && array() === $stripe->sent( 'POST /v1/payment_intents' ), array( $slot( $s )->state ?? null, wc_get_order( $id )->get_transaction_id(), $stripe->sent( 'POST' ) ) );
+$check( '… and the subscription was never put on hold', Subscription_Status::Active === wc_get_order( $s->get_id() )->get_status_enum() );
+$check( '… found by the key it was sent under', str_contains( urldecode( (string) wp_json_encode( $stripe->sent( 'GET /v1/payment_intents/search' ) ) ), \Submex\Plugin::instance()->get( 'charge_slots' )->idempotency_key( $slot( $s ) ) ) );
+$waiting = null !== $queued( $id );
+$look_up( $id );
+$check( '… nor is it called paid twice when the charge is looked up after that', $waiting && ! $listed( $id ) && 0 === $notes( $id, 'paid twice' ), array( $waiting, wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) ) );
+
+// Reported while the debit was still clearing.
+[ $s, $id ]     = $debit_pending();
+$stripe->routes = array( 'GET /v1/refunds' => $kept ) + $auto( 'succeeded' ) + $session( 'processing' );
+$look_up( $id );
+$before         = $listed( $id );
+$stripe->routes = $debit_failed( array( 'GET /v1/refunds' => $kept ) + $auto( 'succeeded' ) );
+$intent_check( $id );
+$check( 'a renewal listed while the debit cleared comes off the list, and the store is told not to refund', $before && ! $listed( $id ) && wc_get_order( $id )->is_paid() && 1 === $notes( $id, 'do not refund it' ), array( $before, $listed( $id ) ) );
+
+// The debit has failed, but the look-up after the customer's payment comes before the debit's own check.
+[ $s, $id ]     = $debit_pending();
+$stripe->routes = $debit_failed( array( 'GET /v1/refunds' => $kept ) + $auto( 'succeeded' ) );
+$look_up( $id );
+$check( 'with the debit failed and the order unpaid, the only payment is not called a second one', ! $listed( $id ) && 0 === $notes( $id, 'paid twice' ), wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) );
+$intent_check( $id );
+$check( '… and the debit\'s own check then settles the renewal with it', 'paid' === ( $slot( $s )->state ?? '' ) && 'pi_auto_landed' === wc_get_order( $id )->get_transaction_id() && ! $listed( $id ) );
+
+// The search missed the first charge, so a second was sent: both were taken.
+[ $s, $id ]     = $debit_pending();
+$stripe->routes = $debit_failed( array() );
+$intent_check( $id );
+$retry( $s );
+$stripe->routes = $debit_failed( array( 'GET /v1/refunds' => $kept ) + $auto( 'succeeded' ) );
+$look_up( $id );
+$check( 'a first charge found only after the retry is still reported, against the payment that was taken', 'pi_second_charge' === wc_get_order( $id )->get_transaction_id() && $listed( $id ) && 1 === $notes( $id, 'pi_second_charge' ), wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) );
+
+// Without Stripe's search, the customer's payments are read; with no customer, nothing can have been sent.
+foreach ( array( true, false ) as $known ) {
+	[ $s, $id ]     = $debit_pending();
+	$stripe->routes = $debit_failed( array( 'GET /v1/refunds' => $kept ) + $no_search( \Submex\Plugin::instance()->get( 'charge_slots' )->idempotency_key( $slot( $s ) ) ) );
+	if ( ! $known ) {
+		$order = wc_get_order( $id );
+		$order->delete_meta_data( Stripe_Gateway::META_CHARGED );
+		$order->save();
+		$s = wc_get_order( $s->get_id() );
+		$s->delete_meta_data( Stripe_Gateway::META_CUSTOMER );
+		$s->save();
+	}
+	$intent_check( $id );
+	$check( $known ? 'without search, the charge is found among the customer\'s payments' : 'with no Stripe customer the refusal counts at once', ( $known ? 'paid' : 'failed' ) === ( $slot( $s )->state ?? '' ), $slot( $s )->state ?? null );
+}
+
+// A late check of a payment the renewal no longer waits for.
+[ $s, $id ]     = $debit_pending();
+$stripe->routes = $debit_failed( array( 'GET /v1/payment_intents/pi_older' => $ok( array( 'id' => 'pi_older', 'status' => 'canceled' ) ) ) );
+$intent_check( $id, 'pi_older' );
+$check( 'an older payment\'s failure does not fail the one being waited for', 'pending' === ( $slot( $s )->state ?? '' ), $slot( $s )->state ?? null );
+
+foreach ( array( 'could not be asked' => $err( 500, 'api_error' ), 'gave no readable answer' => $ok( array() ) ) as $what => $answer ) {
+	[ $s, $id ]     = $debit_pending();
+	$stripe->routes = $debit_failed( array( 'GET /v1/payment_intents/search' => $answer ) );
+	$intent_check( $id );
+	$intent_check( $id );
+	$retry( $s );
+	$check( "while Stripe {$what}, the store is told once", 1 === $notes( $id, 'Nothing is charged until it can' ) );
+	$check( "while Stripe {$what}, nothing is charged and it is asked again", 'pending' === ( $slot( $s )->state ?? '' ) && array() === $stripe->sent( 'POST /v1/payment_intents' ) && $watched( $id ), array( $slot( $s )->state ?? null, $stripe->sent( 'POST' ) ) );
+}
+
+// The store finds the charge itself and marks the order paid meanwhile.
+[ $s, $id ]     = $debit_pending();
+$stripe->routes = $debit_failed( array( 'GET /v1/payment_intents/search' => $err( 500, 'api_error' ) ) );
+$intent_check( $id );
+wc_get_order( $id )->payment_complete();
+$stripe->routes = $debit_failed( array( 'GET /v1/refunds' => $kept ) + $auto( 'succeeded' ) );
+$intent_check( $id );
+$look_up( $id );
+$check( 'marked paid while Stripe could not say: the store is not told to collect it again, nor to refund it', wc_get_order( $id )->is_paid() && 0 === $notes( $id, 'collect the payment' ) && ! $listed( $id ), wp_list_pluck( wc_get_order_notes( array( 'order_id' => $id ) ), 'content' ) );
+
+[ $s, $id ]     = $debit_pending();
+$stripe->routes = $debit_failed( array( 'GET /v1/refunds' => $err( 500, 'api_error' ) ) + $auto( 'succeeded' ) );
+$intent_check( $id );
+$check( 'nor while it cannot say whether the charge was refunded', 'pending' === ( $slot( $s )->state ?? '' ) && $watched( $id ), $slot( $s )->state ?? null );
+
+foreach ( array(
+	'never landed'          => array( 'GET /v1/payment_intents/search' => $ok( array( 'data' => array() ) ) ),
+	'was declined'          => $auto( 'requires_payment_method' ),
+	'was refunded meanwhile' => array( 'GET /v1/refunds' => $ok( array( 'data' => array( array( 'amount' => 2900, 'status' => 'succeeded' ) ) ) ) ) + $auto( 'succeeded' ),
+) as $what => $routes ) {
+	[ $s, $id ]     = $debit_pending();
+	$old            = \Submex\Plugin::instance()->get( 'charge_slots' )->idempotency_key( $slot( $s ) );
+	$stripe->routes = $debit_failed( $routes );
+	$intent_check( $id );
+	$check( "a charge that {$what}: the renewal is declined", 'failed' === ( $slot( $s )->state ?? '' ), $slot( $s )->state ?? null );
+	// A search answers by key, and the retry has a new one.
+	$stripe->routes = $debit_failed( array() );
+	$retry( $s );
+	$sent = $stripe->sent( 'POST /v1/payment_intents' );
+	$check( '… and the retry charges it once, under a new key', 1 === count( $sent ) && $old !== $sent[0][2] && 'paid' === ( $slot( $s )->state ?? '' ), $sent );
+}
+
+// The automatic charge is itself still clearing.
+[ $s, $id ]     = $debit_pending();
+$stripe->routes = $debit_failed( $auto( 'processing' ) );
+$intent_check( $id );
+$retry( $s );
+$check( 'an automatic charge still clearing is waited for', 'pending' === ( $slot( $s )->state ?? '' ) && array() === $stripe->sent( 'POST /v1/payment_intents' ) && $watched( $id, 'pi_auto_landed' ) && ! $watched( $id ), $slot( $s )->state ?? null );
+$stripe->routes = $debit_failed( array( 'GET /v1/refunds' => $kept ) + $auto( 'succeeded' ) );
+$look_up( $id );
+$check( '… without being called paid twice once it lands', ! $listed( $id ) );
+$stripe->routes = $debit_failed( array( 'GET /v1/payment_intents/pi_auto_landed' => $ok( array( 'id' => 'pi_auto_landed', 'status' => 'succeeded' ) ) ) );
+$intent_check( $id, 'pi_auto_landed' );
+$check( '… and settles the renewal', 'paid' === ( $slot( $s )->state ?? '' ) && 'pi_auto_landed' === wc_get_order( $id )->get_transaction_id() );
+
 // The list, and taking one off it.
 $user_before = get_current_user_id();
 $admin       = (int) ( get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) )[0] ?? 0 );
@@ -583,6 +795,17 @@ foreach ( array( array( 401, 'api_key_expired' ), array( 429, 'rate_limit' ), ar
 	$result         = ( new Stripe_Gateway( $stripe ) )->charge_renewal( $subscribe(), $probe, 'key-' . $code );
 	$check( "{$status} {$code} is retried, not a decline", $result->is_transient() && ! $result->is_definitive_decline(), $result->describe() );
 }
+
+// A 200 that is not a payment says nothing about whether the card was charged.
+foreach ( array( 'no body' => array(), 'no status' => array( 'id' => 'pi_half' ), 'no id' => array( 'status' => 'requires_payment_method' ) ) as $what => $body ) {
+	$stripe->routes = array( 'POST /v1/payment_intents' => $ok( $body ) );
+	$result         = ( new Stripe_Gateway( $stripe ) )->charge_renewal( $subscribe(), $probe, 'key-unreadable' );
+	$check( "an answer to the charge with {$what} is unknown, not a decline", $result->is_transient(), $result->describe() );
+}
+$s              = $subscribe();
+$stripe->routes = array( 'POST /v1/payment_intents' => $ok( array() ) );
+$process( $s );
+$check( '… so the slot keeps its key and is not failed', 'charging' === ( $slot( $s )->state ?? '' ) && 0 === (int) $slot( $s )->attempt_group, $slot( $s ) );
 
 $stripe->routes = array( 'POST /v1/payment_intents' => $err( 401, 'api_key_expired' ) );
 ( new Stripe_Gateway( $stripe ) )->charge_renewal( $subscribe(), $probe, 'key-revoked' );

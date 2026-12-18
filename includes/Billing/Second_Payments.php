@@ -59,6 +59,16 @@ class Second_Payments {
 	}
 
 	/**
+	 * Take a renewal off the list because one of these two payments turned out to have failed.
+	 */
+	public function withdraw( \WC_Order $order, string $reference, string $other ): void {
+		if ( in_array( (string) $order->get_meta( self::META ), array( $reference . '|' . $other, $other . '|' . $reference, $reference . '|' ), true ) ) {
+			$order->delete_meta_data( self::META );
+			$order->save_meta_data();
+		}
+	}
+
+	/**
 	 * @return \WC_Order[] Oldest first.
 	 */
 	public function orders(): array {

@@ -32,6 +32,9 @@ class Stripe_Gateway implements Recurring_Gateway {
 	/** On a renewal order: the customer its last automatic charge was sent for. */
 	public const META_CHARGED = '_submex_stripe_charged_customer';
 
+	/** On a renewal order: the refused payment whose wait for an earlier charge's outcome is already noted. */
+	private const META_UNACCOUNTED = '_submex_stripe_unaccounted';
+
 	public const ACTION_CHECK_INTENT = 'submex_stripe_check_intent';
 
 	public const OPTION_KEY_REJECTED = 'submex_stripe_key_rejected';
@@ -161,11 +164,12 @@ class Stripe_Gateway implements Recurring_Gateway {
 			'/v1/payment_intents/search?query=' . rawurlencode( sprintf( 'metadata["submex_key"]:"%s"', $idempotency_key ) ) . '&limit=5'
 		);
 
-		if ( ! $search['ok'] ) {
-			return Charge_Result::error( $search['error'] );
+		// Without Stripe's list, a 200 says nothing; read as "no record" it would send the charge again.
+		if ( ! $search['ok'] || ! is_array( $search['body']['data'] ?? null ) ) {
+			return Charge_Result::error( $search['error'] ?: 'Stripe\'s answer could not be read.' );
 		}
 
-		foreach ( $search['body']['data'] ?? array() as $intent ) {
+		foreach ( $search['body']['data'] as $intent ) {
 			if ( 'succeeded' === ( $intent['status'] ?? '' ) ) {
 				return Charge_Result::success( (string) $intent['id'] );
 			}
@@ -173,17 +177,7 @@ class Stripe_Gateway implements Recurring_Gateway {
 			if ( 'processing' === ( $intent['status'] ?? '' ) ) {
 				$order_id = (int) ( $intent['metadata']['submex_order'] ?? 0 );
 
-				// Asked every hour while a pay-page payment clears, and each check queues its own successor.
-				if ( ! function_exists( 'as_next_scheduled_action' ) || ! as_next_scheduled_action(
-					self::ACTION_CHECK_INTENT,
-					array(
-						'order_id'  => $order_id,
-						'intent_id' => (string) $intent['id'],
-					),
-					Renewal_Scheduler::GROUP
-				) ) {
-					self::schedule_intent_check( $order_id, (string) $intent['id'] );
-				}
+				self::watch_intent( $order_id, (string) $intent['id'] );
 
 				return Charge_Result::pending( (string) $intent['id'], 'Stripe is still processing the payment.' );
 			}
@@ -273,11 +267,12 @@ class Stripe_Gateway implements Recurring_Gateway {
 			'/v1/payment_intents/search?query=' . rawurlencode( sprintf( 'metadata["submex_subscription"]:"%d"', $subscription->get_id() ) ) . '&limit=5'
 		);
 
-		if ( ! $search['ok'] ) {
-			return Charge_Result::error( $search['error'] );
+		// Without Stripe's list, a 200 says nothing; read as "no record" it would send the charge again.
+		if ( ! $search['ok'] || ! is_array( $search['body']['data'] ?? null ) ) {
+			return Charge_Result::error( $search['error'] ?: 'Stripe\'s answer could not be read.' );
 		}
 
-		foreach ( $search['body']['data'] ?? array() as $intent ) {
+		foreach ( $search['body']['data'] as $intent ) {
 			$legacy = ! isset( $intent['metadata']['submex_key'] ) && (string) ( $intent['metadata']['submex_order'] ?? '' ) === $order;
 
 			if ( $legacy && 'succeeded' === ( $intent['status'] ?? '' ) ) {
@@ -311,6 +306,11 @@ class Stripe_Gateway implements Recurring_Gateway {
 		// Unless Stripe says there is no such session, the customer may have paid there; ask again before charging.
 		if ( ! $session['ok'] && 404 !== $session['status'] ) {
 			return Charge_Result::error( $session['error'] );
+		}
+
+		// A 200 that is not the session says no more than an error would.
+		if ( $session['ok'] && ! isset( $session['body']['payment_status'] ) ) {
+			return Charge_Result::error( 'Stripe\'s answer about the Checkout session could not be read.' );
 		}
 
 		if ( 'paid' !== ( $session['body']['payment_status'] ?? '' ) ) {
@@ -350,6 +350,40 @@ class Stripe_Gateway implements Recurring_Gateway {
 			default                               => null,
 		};
 
+		// A refusal gives the next attempt a new key, so an earlier charge under this one must be accounted for first.
+		if ( $result && $result->is_definitive_decline() ) {
+			// Marked paid by hand while an earlier charge was looked for: asking the customer to pay again could collect it twice.
+			if ( $order->is_paid() && (string) $intent_id === (string) $order->get_meta( self::META_UNACCOUNTED ) ) {
+				return;
+			}
+
+			$refusal = $result;
+			$result  = $this->or_earlier_charge( $order, (string) $intent_id, $refusal );
+
+			if ( ! $result ) {
+				return;
+			}
+
+			if ( $result->is_transient() ) {
+				// Never given up on: nothing else moves a pending renewal.
+				self::schedule_intent_check( $order->get_id(), (string) $intent_id, HOUR_IN_SECONDS );
+				$this->note_waiting( $order, (string) $intent_id );
+				return;
+			}
+
+			if ( $result->is_pending() ) {
+				// Queued first: once the order has the new reference, the refused payment's check no longer acts.
+				self::watch_intent( $order->get_id(), (string) $result->reference );
+				$order->set_transaction_id( (string) $result->reference );
+				$order->save();
+				return;
+			}
+
+			if ( $result->is_success() ) {
+				$this->note_only_payment( $order, (string) $intent_id, (string) $result->reference );
+			}
+		}
+
 		if ( $result ) {
 			\Submex\Plugin::instance()->get( 'processor' )->resolve_pending( $order, $result );
 			return;
@@ -363,10 +397,130 @@ class Stripe_Gateway implements Recurring_Gateway {
 		}
 	}
 
-	private static function schedule_intent_check( int $order_id, string $intent_id ): void {
+	/**
+	 * What to settle a pending renewal with once its payment was refused.
+	 *
+	 * When that payment was a debit the customer chose on the pay page, an automatic charge may have been sent
+	 * before it under the key the slot still has, with no answer. Unknown unless Stripe can account for it.
+	 *
+	 * @return Charge_Result|null Null when the renewal is not waiting for the refused payment.
+	 */
+	private function or_earlier_charge( \WC_Order $order, string $refused, Charge_Result $refusal ): ?Charge_Result {
+		$slots = \Submex\Plugin::instance()->get( 'charge_slots' );
+		$slot  = $slots instanceof \Submex\Data\Charge_Slot_Repository ? $slots->find( (int) $order->get_meta( '_submex_subscription_id' ), (int) $order->get_meta( '_submex_period_index' ) ) : null;
+
+		// Settled already, so the refusal releases nothing.
+		if ( ! $slot || (int) $slot->renewal_order_id !== $order->get_id() || \Submex\Data\Charge_Slot_Repository::STATE_PENDING !== $slot->state ) {
+			return $refusal;
+		}
+
+		// A late check of an older payment; the one it waits for has a check of its own.
+		if ( ! in_array( (string) $order->get_transaction_id(), array( '', $refused ), true ) ) {
+			return null;
+		}
+
+		$customer = (string) $order->get_meta( self::META_CHARGED );
+
+		// A charge sent before its customer was kept.
+		if ( '' === $customer ) {
+			$subscription = wc_get_order( (int) $slot->subscription_id );
+			$customer     = $subscription instanceof Subscription ? (string) $subscription->get_meta( self::META_CUSTOMER ) : '';
+		}
+
+		// No automatic charge can have been sent without one.
+		if ( '' === $customer ) {
+			return $refusal;
+		}
+
+		$created            = $order->get_date_created();
+		[ $state, $charge ] = $this->charge_sent_as( $slots->idempotency_key( $slot ), $customer, $created ? $created->getTimestamp() - DAY_IN_SECONDS : 0 );
+
+		// The search can still show the refused payment as it was before.
+		if ( $charge === $refused || in_array( $state, array( 'none', 'refused' ), true ) ) {
+			return $refusal;
+		}
+
+		if ( 'clearing' === $state ) {
+			// Settled while Stripe was asked: the order keeps the payment it was settled by.
+			$now = $slots->find( (int) $slot->subscription_id, (int) $slot->period_index );
+
+			return $now && \Submex\Data\Charge_Slot_Repository::STATE_PENDING === $now->state ? Charge_Result::pending( $charge ) : null;
+		}
+
+		$refunded = 'landed' === $state ? $this->refunded_in_full( $order, $charge ) : null;
+
+		if ( null === $refunded ) {
+			return Charge_Result::error( 'Stripe could not say what became of an earlier charge for this renewal.' );
+		}
+
+		// Given back while the debit was clearing, so the renewal is unpaid after all.
+		return $refunded ? $refusal : Charge_Result::success( $charge );
+	}
+
+	/**
+	 * Tell the store once why a refused payment has not been acted on.
+	 */
+	private function note_waiting( \WC_Order $order, string $refused ): void {
+		if ( $refused === (string) $order->get_meta( self::META_UNACCOUNTED ) ) {
+			return;
+		}
+
+		$order->update_meta_data( self::META_UNACCOUNTED, $refused );
+		$order->save_meta_data();
+
+		/* translators: %s: payment reference of the customer's own payment */
+		$order->add_order_note( sprintf( __( 'The customer\'s payment (%s) failed, but Stripe could not say whether an earlier automatic charge for this renewal went through. Nothing is charged until it can. Submex asks again every hour, and if that charge went through, it pays this renewal.', 'submex' ), $refused ) );
+	}
+
+	/**
+	 * The store may have been told that both payments were taken, and refunding this one would leave the renewal unpaid.
+	 */
+	private function note_only_payment( \WC_Order $order, string $refused, string $charge ): void {
+		$second = \Submex\Plugin::instance()->get( 'second_payments' );
+
+		if ( $second instanceof \Submex\Billing\Second_Payments ) {
+			$second->withdraw( $order, $refused, $charge );
+		}
+
+		/* translators: 1: payment reference of the customer's own payment, 2: payment reference of the automatic charge */
+		$order->add_order_note( sprintf( __( 'The customer\'s payment (%1$s) failed, and the automatic charge sent earlier (%2$s) went through, so that charge pays this renewal. It is the only payment taken: do not refund it as a duplicate.', 'submex' ), $refused, $charge ) );
+	}
+
+	/**
+	 * Whether a payment for this order has been given back in full. It stays "succeeded" at Stripe either way.
+	 *
+	 * @return bool|null Null when Stripe cannot say.
+	 */
+	public function refunded_in_full( \WC_Order $order, string $reference ): ?bool {
+		$refunds = $this->client->get( '/v1/refunds?payment_intent=' . rawurlencode( $reference ) . '&limit=100' );
+		$list    = $refunds['ok'] ? ( $refunds['body']['data'] ?? null ) : null;
+
+		if ( ! is_array( $list ) ) {
+			return null;
+		}
+
+		$amount = 0;
+
+		foreach ( $list as $refund ) {
+			$amount += in_array( $refund['status'] ?? '', array( 'failed', 'canceled' ), true ) ? 0 : (int) ( $refund['amount'] ?? 0 );
+		}
+
+		return $amount > 0 && $amount >= self::stripe_amount( $order->get_total(), $order->get_currency() );
+	}
+
+	/**
+	 * Check a payment later unless a check is queued already: each one queues its own successor.
+	 */
+	private static function watch_intent( int $order_id, string $intent_id ): void {
+		if ( ! function_exists( 'as_next_scheduled_action' ) || ! as_next_scheduled_action( self::ACTION_CHECK_INTENT, compact( 'order_id', 'intent_id' ), Renewal_Scheduler::GROUP ) ) {
+			self::schedule_intent_check( $order_id, $intent_id );
+		}
+	}
+
+	private static function schedule_intent_check( int $order_id, string $intent_id, int $delay = DAY_IN_SECONDS ): void {
 		if ( function_exists( 'as_schedule_single_action' ) ) {
 			as_schedule_single_action(
-				time() + DAY_IN_SECONDS,
+				time() + $delay,
 				self::ACTION_CHECK_INTENT,
 				array(
 					'order_id'  => $order_id,
@@ -478,6 +632,11 @@ class Stripe_Gateway implements Recurring_Gateway {
 
 		if ( $response['ok'] ) {
 			$intent = $response['body'];
+
+			// Read as a refusal, an answer that is not a payment would give the next attempt a new key and charge again.
+			if ( '' === (string) ( $intent['id'] ?? '' ) || '' === (string) ( $intent['status'] ?? '' ) ) {
+				return Charge_Result::error( 'Stripe\'s answer to the charge could not be read.' );
+			}
 
 			return match ( (string) ( $intent['status'] ?? '' ) ) {
 				'succeeded'              => Charge_Result::success( (string) ( $intent['id'] ?? '' ) ),

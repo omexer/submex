@@ -391,6 +391,19 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 			return;
 		}
 
+		$paid_by = (string) $order->get_transaction_id();
+		$other   = (string) $reference;
+
+		// The customer's debit failed, so this charge is at most the only payment, unless a later one paid the order.
+		// Unpaid, the debit's own check (Stripe_Gateway::check_intent()) settles the renewal with it.
+		if ( in_array( $this->payment_status( $other ), array( 'requires_payment_method', 'canceled' ), true ) ) {
+			if ( ! $order->is_paid() || ( '' !== $charge && $paid_by === $charge ) || in_array( $paid_by, array( '', $other ), true ) ) {
+				return;
+			}
+
+			$other = $paid_by;
+		}
+
 		$age  = time() - (int) $since;
 		$wait = match ( $state ) {
 			'none'     => $age < HOUR_IN_SECONDS ? HOUR_IN_SECONDS : ( $age < DAY_IN_SECONDS ? DAY_IN_SECONDS : 0 ),
@@ -410,16 +423,16 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 
 		if ( 'landed' !== $state ) {
 			/* translators: %s: payment reference of the customer's own payment */
-			$message = sprintf( __( 'The customer paid this renewal at Stripe (%s). An automatic charge had been sent for it too, and Stripe could not say whether that went through. Look for both in Stripe, and refund one if the customer paid twice.', 'submex' ), $reference );
+			$message = sprintf( __( 'The customer paid this renewal at Stripe (%s). An automatic charge had been sent for it too, and Stripe could not say whether that went through. Look for both in Stripe, and refund one if the customer paid twice.', 'submex' ), $other );
 		} elseif ( $order->is_paid() ) {
 			/* translators: 1: payment reference of the automatic charge, 2: payment reference of the customer's own payment */
-			$message = sprintf( __( 'This renewal was paid twice: the automatic charge (%1$s) went through after all, and the customer also paid it at Stripe (%2$s). Refund one of them in Stripe.', 'submex' ), $charge, $reference );
+			$message = sprintf( __( 'This renewal was paid twice: the automatic charge (%1$s) went through after all, and the customer also paid it at Stripe (%2$s). Refund one of them in Stripe.', 'submex' ), $charge, $other );
 		} else {
 			/* translators: 1: payment reference of the automatic charge, 2: payment reference of the customer's own payment */
-			$message = sprintf( __( 'This renewal may be paid twice: the automatic charge (%1$s) went through after all, and the customer also paid it at Stripe (%2$s), which may still be clearing. Check both in Stripe, then cancel or refund one. If the customer\'s payment fails, mark this order paid instead of letting it be charged again, unless you refunded the automatic charge.', 'submex' ), $charge, $reference );
+			$message = sprintf( __( 'This renewal may be paid twice: the automatic charge (%1$s) went through after all, and the customer also paid it at Stripe (%2$s), which may still be clearing. Check both in Stripe, then cancel or refund one. If the customer\'s payment fails, the automatic charge pays this renewal, unless you refunded it in full.', 'submex' ), $charge, $other );
 		}
 
-		$this->report_paid_twice( $order, (string) $reference, 'landed' === $state ? $charge : '', $message );
+		$this->report_paid_twice( $order, $other, 'landed' === $state ? $charge : '', $message );
 	}
 
 	private static function schedule_charge_check( int $order_id, string $key, string $reference, int $since, int $delay ): void {
@@ -462,14 +475,7 @@ class Stripe_Checkout_Gateway extends \WC_Payment_Gateway {
 			return false;
 		}
 
-		$refunds = $this->client->get( '/v1/refunds?payment_intent=' . rawurlencode( $reference ) . '&limit=100' );
-		$amount  = 0;
-
-		foreach ( $refunds['ok'] ? (array) ( $refunds['body']['data'] ?? array() ) : array() as $refund ) {
-			$amount += in_array( $refund['status'] ?? '', array( 'failed', 'canceled' ), true ) ? 0 : (int) ( $refund['amount'] ?? 0 );
-		}
-
-		return $amount > 0 && $amount >= Stripe_Gateway::stripe_amount( $order->get_total(), $order->get_currency() );
+		return true === ( new Stripe_Gateway( $this->client ) )->refunded_in_full( $order, $reference );
 	}
 
 	private function log_second_payment( \WC_Order $order, string $message, string $reference, bool $refund ): void {
