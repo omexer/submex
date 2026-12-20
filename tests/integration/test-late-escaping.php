@@ -97,6 +97,41 @@ if ( ! $woo || ! $screen instanceof Settings_Page ) {
 	submex_test_abort( 'the settings tab or screen is not registered' );
 }
 
+// Free's own sections may hold no field WooCommerce draws, so add some of its native types the screen hands back to it.
+$woo_drawn = static function ( $settings, $section ) {
+	if ( '' !== $section ) {
+		return $settings;
+	}
+
+	return array_merge(
+		(array) $settings,
+		array(
+			array(
+				'title'   => 'Radio',
+				'type'    => 'radio',
+				'id'      => 'submex_test_escaping_radio',
+				'default' => 'a',
+				'options' => array(
+					'a' => 'A',
+					'b' => 'B',
+				),
+			),
+			array(
+				'title'   => 'Multiselect',
+				'type'    => 'multiselect',
+				'id'      => 'submex_test_escaping_multi',
+				'default' => array(),
+				'class'   => 'wc-enhanced-select',
+				'options' => array(
+					'a' => 'A',
+					'b' => 'B',
+				),
+			),
+		)
+	);
+};
+add_filter( 'woocommerce_get_settings_submex', $woo_drawn, 99, 2 );
+
 $ours    = array( 'checkbox', 'select', 'textarea', 'text', 'password', 'number', 'email', 'url', 'title', 'sectionend' );
 $checked = 0;
 
@@ -111,6 +146,8 @@ foreach ( array_keys( $screen->sections() ) as $section ) {
 		$check( 'section "' . $section . '", ' . ( $field['type'] ?? '' ) . ' field ' . ( $field['id'] ?? '' ) . ' keeps every tag and attribute', array() === $gone, $gone );
 	}
 }
+
+remove_filter( 'woocommerce_get_settings_submex', $woo_drawn, 99 );
 
 $check( 'at least one field is drawn by WooCommerce itself, so the check above ran', $checked > 0, $checked );
 
