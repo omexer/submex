@@ -181,7 +181,7 @@ $check( 'a stacked group draws its sections together', str_contains( $renewal, '
 $check( 'with an anchor for each', str_contains( $renewal, 'id="submex-section-recovery"' ) && str_contains( $renewal, 'id="submex-section-renewal"' ) );
 
 $general = $render( '' );
-$check( 'General carries the health checks', str_contains( $general, 'Renewal queue' ) && str_contains( $general, 'Double-charge protection' ) );
+$check( 'General carries its access settings, not the health checks', str_contains( $general, 'id="submex_delete_data_on_uninstall"' ) && ! str_contains( $general, 'Double-charge protection' ) );
 
 $was_pro = $wp_actions['submex_pro_loaded'] ?? null;
 unset( $wp_actions['submex_pro_loaded'] );

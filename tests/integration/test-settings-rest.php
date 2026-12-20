@@ -49,10 +49,25 @@ $extra_fields = static function ( $settings, $section ) {
 	if ( 'recovery' === $section ) {
 		return array_merge( (array) $settings, array( array( 'title' => 'Stacked', 'type' => 'text', 'id' => 'submex_test_stacked_option', 'default' => '' ) ) );
 	}
+	// A second card on General, holding a row only PHP can draw: without Pro, General is otherwise one card with none.
+	if ( '' === $section ) {
+		return array_merge(
+			(array) $settings,
+			array(
+				array( 'title' => 'Drawn', 'type' => 'title', 'id' => 'submex_test_drawn_title' ),
+				array( 'type' => 'submex_test_drawn' ),
+				array( 'type' => 'sectionend', 'id' => 'submex_test_drawn_title' ),
+			)
+		);
+	}
 	return $settings;
+};
+$drawn = static function (): void {
+	echo '<tr><td><div class="submex-test-drawn">Drawn by PHP</div></td></tr>';
 };
 add_filter( 'woocommerce_get_sections_submex', $extra, 99 );
 add_filter( 'woocommerce_get_settings_submex', $extra_fields, 99, 2 );
+add_action( 'woocommerce_admin_field_submex_test_drawn', $drawn );
 
 // Every option any section can save, as it was, so every save below is undone.
 $absent   = new stdClass();
@@ -158,7 +173,7 @@ $check( 'a switch carries its help text', str_contains( $controls[ Cancellation_
 
 $general = $get( '/general' )->get_data();
 $html    = implode( '', array_column( array_merge( ...array_column( $general['cards'] ?? array(), 'rows' ) ), 'html' ) );
-$check( 'rows only PHP can draw come drawn, by the same callbacks', str_contains( $html, 'submex-checks' ) && str_contains( $html, 'Double-charge protection' ) );
+$check( 'rows only PHP can draw come drawn, by the same callbacks', str_contains( $html, 'submex-test-drawn' ) && str_contains( $html, 'Drawn by PHP' ) );
 $check( 'General is addressed as general', 'general' === ( $general['section'] ?? '' ) && 'general' === ( $general['cards'][0]['anchor'] ?? '' ) );
 $check( 'cards keep their titles, one per WooCommerce title', in_array( 'Access', array_column( $general['cards'] ?? array(), 'title' ), true ) );
 
@@ -261,6 +276,7 @@ wp_deregister_script( 'submex-settings' );
 
 remove_filter( 'woocommerce_get_sections_submex', $extra, 99 );
 remove_filter( 'woocommerce_get_settings_submex', $extra_fields, 99 );
+remove_action( 'woocommerce_admin_field_submex_test_drawn', $drawn );
 foreach ( array_merge( $snapshot, array( 'submex_test_extra_note' => $absent, 'submex_test_extra_path' => $absent, 'submex_test_stacked_option' => $absent ) ) as $name => $value ) {
 	if ( $value === $absent ) {
 		delete_option( $name );
