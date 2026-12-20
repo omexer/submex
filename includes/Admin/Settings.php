@@ -53,20 +53,6 @@ class Settings extends \WC_Settings_Page {
 	public function get_settings_for_default_section(): array {
 		$settings = array(
 			array(
-				'title' => __( 'Health', 'submex' ),
-				'type'  => 'title',
-				'desc'  => __( 'Renewals run on the WooCommerce queue. If the queue stops, subscriptions stop billing — usually the first thing to check.', 'submex' ),
-				'id'    => 'submex_health_title',
-			),
-			array( 'type' => 'submex_status' ),
-			array( 'type' => 'submex_unresolved_charges' ),
-			array( 'type' => 'submex_tax_repair' ),
-			array(
-				'type' => 'sectionend',
-				'id'   => 'submex_health_title',
-			),
-
-			array(
 				'title' => __( 'Access', 'submex' ),
 				'type'  => 'title',
 				'desc'  => __( 'What a live subscription grants, and what lapsing takes away.', 'submex' ),
@@ -89,12 +75,11 @@ class Settings extends \WC_Settings_Page {
 				'options'  => self::role_options(),
 			),
 			array(
-				'title'    => __( 'Delete data when the plugin is deleted', 'submex' ),
-				'desc'     => __( 'Remove Submex\'s settings and its own database tables on uninstall', 'submex' ),
-				'type'     => 'checkbox',
-				'id'       => 'submex_delete_data_on_uninstall',
-				'default'  => 'no',
-				'desc_tip' => __( 'Off by default, so deactivating or deleting the plugin to try something else loses nothing. Subscriptions and their orders are never deleted either way — they are WooCommerce orders and part of your financial record.', 'submex' ),
+				'title'   => __( 'Delete data when the plugin is deleted', 'submex' ),
+				'desc'    => __( 'Remove Submex settings and database tables when uninstalling the plugin. Subscription orders are always preserved.', 'submex' ),
+				'type'    => 'checkbox',
+				'id'      => 'submex_delete_data_on_uninstall',
+				'default' => 'no',
 			),
 			array(
 				'type' => 'sectionend',
@@ -113,23 +98,22 @@ class Settings extends \WC_Settings_Page {
 				'id'    => 'submex_customer_controls_title',
 			),
 			array(
-				'title'    => __( 'Allow customers to renew early', 'submex' ),
-				'desc'     => __( 'Customers can pay their next renewal before it is due. Their next payment then moves on by one period.', 'submex' ),
-				'type'     => 'checkbox',
-				'id'       => \Submex\Lifecycle\Early_Renewal::OPTION,
-				'default'  => 'no',
-				'desc_tip' => __( 'Only offered for cards Submex charges itself, never for PayPal, which bills from a plan of its own.', 'submex' ),
+				'title'   => __( 'Allow customers to renew early', 'submex' ),
+				'desc'    => __( 'Let customers pay for their next renewal before it\'s due', 'submex' ),
+				'type'    => 'checkbox',
+				'id'      => \Submex\Lifecycle\Early_Renewal::OPTION,
+				'default' => 'no',
 			),
 			array(
 				'title'   => __( 'Allow customers to cancel', 'submex' ),
-				'desc'    => __( 'Customers can cancel from My Account. When off, they are asked to contact you. In the UK and EU, customers must be able to cancel as easily as they signed up.', 'submex' ),
+				'desc'    => __( 'Let customers cancel subscriptions from My Account.', 'submex' ),
 				'type'    => 'checkbox',
 				'id'      => Cancellation_Policy::OPTION,
 				'default' => 'yes',
 			),
 			array(
 				'title'          => __( 'Cancellation takes effect', 'submex' ),
-				'desc'           => __( 'At the end of the billing cycle, the customer keeps access until the date they have paid for. Immediately ends access at once, with no refund for the time left.', 'submex' ),
+				'desc'           => __( 'Choose when cancellation takes effect: at the end of the billing period or immediately.', 'submex' ),
 				'type'           => 'select',
 				'id'             => Cancellation_Policy::OPTION_WHEN,
 				'default'        => Cancellation_Policy::AT_PERIOD_END,
@@ -141,7 +125,7 @@ class Settings extends \WC_Settings_Page {
 			),
 			array(
 				'title'   => __( 'Allow customers to turn off auto-renew', 'submex' ),
-				'desc'    => __( 'Customers can stop their subscription renewing. It then ends at the end of the current period, unless they turn renewal back on.', 'submex' ),
+				'desc'    => __( 'Let customers disable automatic renewals and keep access until the current period ends.', 'submex' ),
 				'type'    => 'checkbox',
 				'id'      => 'submex_allow_auto_renew_toggle',
 				'default' => 'no',
@@ -162,7 +146,7 @@ class Settings extends \WC_Settings_Page {
 			),
 			array(
 				'title'   => __( 'Missed renewals', 'submex' ),
-				'desc'    => __( 'What to do when a subscription falls more than one period behind, usually because the site stopped running its scheduled tasks. Charging for every missed period bills the customer several times at once, so only choose it if you deliver every period anyway.', 'submex' ),
+				'desc'    => __( 'Choose how to handle renewal payments missed due to delayed scheduled tasks.', 'submex' ),
 				'id'      => 'submex_catch_up_policy',
 				'type'    => 'select',
 				'default' => 'rebase',
@@ -173,7 +157,7 @@ class Settings extends \WC_Settings_Page {
 			),
 			array(
 				'title'   => __( 'Free first payments', 'submex' ),
-				'desc'    => __( 'Ask for a payment method even when the first payment is zero, such as a free trial with no sign-up fee. Without one there is nothing to charge when the first renewal is due. Offline methods like bank transfer store nothing to charge either.', 'submex' ),
+				'desc'    => __( 'Require a payment method for free trials and zero-cost initial payments to enable future charges.', 'submex' ),
 				'id'      => \Submex\Checkout\Trial_Payment::OPTION,
 				'type'    => 'checkbox',
 				'default' => 'yes',
@@ -205,7 +189,7 @@ class Settings extends \WC_Settings_Page {
 			),
 			array(
 				'title'   => __( 'Allow mixed checkout', 'submex' ),
-				'desc'    => __( 'Customers can buy a subscription and one-time products in the same order. When off, a subscription is checked out on its own.', 'submex' ),
+				'desc'    => __( 'Let customers purchase subscriptions and one-time products in the same order.', 'submex' ),
 				'type'    => 'checkbox',
 				'id'      => \Submex\Checkout\Cart_Validation::OPTION_MIXED,
 				'default' => 'yes',
